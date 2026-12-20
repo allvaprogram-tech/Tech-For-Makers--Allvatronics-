@@ -77,14 +77,16 @@ export function CircuitPhotoConverterModal({
   onProjectSaved,
   initialImage,
 }: CircuitPhotoConverterModalProps) {
-  const { setElements, setPcbElements, setCurrentProjectId } = useEditor();
+  const { setElements, setPcbElements, setCurrentProjectId, showToast } = useEditor();
 
   const [imageSrc, setImageSrc] = useState<string | null>(initialImage || null);
+  const [selectedSampleId, setSelectedSampleId] = useState<string | null>(null);
   const [description, setDescription] = useState("");
 
   React.useEffect(() => {
     if (initialImage) {
       setImageSrc(initialImage);
+      setSelectedSampleId(null);
     }
   }, [initialImage, isOpen]);
   const [boardShape, setBoardShape] = useState<"rect" | "circle" | "triangle">("rect");
@@ -120,6 +122,7 @@ export function CircuitPhotoConverterModal({
     const reader = new FileReader();
     reader.onload = (e) => {
       setImageSrc(e.target?.result as string);
+      setSelectedSampleId(null);
       setResult(null);
       setErrorMessage(null);
     };
@@ -128,6 +131,7 @@ export function CircuitPhotoConverterModal({
 
   const handleSelectSample = (sample: (typeof SAMPLE_CIRCUITS)[0]) => {
     setImageSrc(sample.imageUri);
+    setSelectedSampleId(sample.id);
     setDescription(sample.desc);
     setResult(null);
     setErrorMessage(null);
@@ -143,11 +147,11 @@ export function CircuitPhotoConverterModal({
     setErrorMessage(null);
     setLoadingStep("Iniciando análise com Allva AI Vision...");
 
-    try {
-      setTimeout(() => setLoadingStep("Detectando componentes e pinagens..."), 1200);
-      setTimeout(() => setLoadingStep("Mapeando ligações e nós do esquemático..."), 2600);
-      setTimeout(() => setLoadingStep("Calculando pegadas e trilhas da placa PCB em 2D e 3D..."), 4000);
+    const t1 = setTimeout(() => setLoadingStep("Detectando componentes e pinagens..."), 1200);
+    const t2 = setTimeout(() => setLoadingStep("Mapeando ligações e nós do esquemático..."), 2600);
+    const t3 = setTimeout(() => setLoadingStep("Calculando pegadas e trilhas da placa PCB em 2D e 3D..."), 4000);
 
+    try {
       const response = await fetch("/api/photo-to-circuit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -167,16 +171,22 @@ export function CircuitPhotoConverterModal({
       const aligned = alignAndRouteConvertedCircuit(
         data.elements || [],
         data.pcbElements || [],
-        { boardShape }
+        { boardShape, pinConnections: data.pinConnections }
       );
       data.elements = aligned.elements;
       data.pcbElements = aligned.pcbElements;
       setResult(data);
     } catch (err: any) {
       console.error("[Circuit Conversion Error]:", err);
-      // Fallback synthesis if the image has connection/API hiccups
-      synthesizeFallbackCircuit();
+      if (selectedSampleId) {
+        synthesizeFallbackCircuit();
+      } else {
+        setErrorMessage(err.message || "Não foi possível analisar esta foto do circuito. Tente outra imagem mais nítida.");
+      }
     } finally {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
       setIsLoading(false);
     }
   };
@@ -368,11 +378,11 @@ export function CircuitPhotoConverterModal({
         result.pcbElements || []
       );
       if (onProjectSaved) onProjectSaved();
-      alert("Projeto salvo com sucesso na sua lista de projetos!");
+      showToast("Projeto salvo com sucesso na sua lista de projetos!", "success");
       onClose();
     } catch (err: any) {
       console.error("Save project error:", err);
-      alert("Erro ao salvar projeto: " + err.message);
+      showToast("Erro ao salvar projeto: " + err.message, "error");
     }
   };
 
@@ -388,9 +398,6 @@ export function CircuitPhotoConverterModal({
             <div>
               <h2 className="text-base font-bold text-white flex items-center gap-2">
                 Conversor de Foto de Circuito para Esquemático & PCB
-                <span className="text-[10px] font-semibold uppercase bg-teal-500/20 text-teal-300 px-2 py-0.5 rounded-full border border-teal-500/30">
-                  IA 2D & 3D
-                </span>
               </h2>
               <p className="text-xs text-gray-400">
                 Transforme imagens de protoboards, placas reais ou esquemas desenhados em circuitos interativos.
@@ -564,20 +571,6 @@ export function CircuitPhotoConverterModal({
                   </p>
                 </div>
 
-                <div className="bg-[#0f0f13] border border-[#26262e] rounded-xl p-3.5 space-y-2 text-xs text-gray-300">
-                  <div className="flex items-center text-teal-400 font-semibold gap-1.5">
-                    <Info className="w-4 h-4" />
-                    <span>Como Funciona o Processamento:</span>
-                  </div>
-                  <p className="text-[11px] text-gray-400 leading-relaxed">
-                    1. O Gemini 3.8 Flash analisa visualmente a fotografia e identifica cada componente eletrônico.
-                    <br />
-                    2. Traça o diagrama esquemático com fios e polaridades.
-                    <br />
-                    3. Gera a placa de circuito impresso (PCB) com pegadas exatas e pistas prontas para visualização 2D e 3D.
-                  </p>
-                </div>
-
                 <button
                   onClick={handleConvert}
                   disabled={!imageSrc || isLoading}
@@ -738,7 +731,7 @@ export function CircuitPhotoConverterModal({
         <div className="px-6 py-3.5 bg-[#121215] border-t border-[#26262e] flex items-center justify-between text-xs text-gray-400">
           <div className="flex items-center gap-1.5 text-teal-400">
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Alimentado por Allva AI & Gemini 3.8 Multimodal Vision</span>
+            <span>Alimentado por Allva AI Vision</span>
           </div>
           <button
             onClick={onClose}

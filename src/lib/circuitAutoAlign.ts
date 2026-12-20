@@ -2,11 +2,20 @@ import { Point, SchemaElement, ComponentEntity, WireEntity, PcbElement, PcbCompo
 import { getComponentPins, getPcbComponentPins } from "./pinmap";
 import { snapToGrid } from "./utils";
 
+export interface PinConnectionSpec {
+  fromComp: string;
+  fromPin: number;
+  toComp: string;
+  toPin: number;
+  wireColor?: string;
+}
+
 export interface CircuitAlignmentOptions {
   boardShape?: "rect" | "circle" | "triangle" | "custom";
   boardColor?: string;
   traceColor?: string;
   gridSnap?: number;
+  pinConnections?: PinConnectionSpec[];
 }
 
 /**
@@ -208,6 +217,7 @@ export function alignAndRouteConvertedCircuit(
     boardShape = "rect",
     boardColor = "#105232",
     traceColor = "#eab308",
+    pinConnections = [],
   } = options;
 
   // ==========================================
@@ -291,6 +301,55 @@ export function alignAndRouteConvertedCircuit(
   const alignedWires: WireEntity[] = [];
   const connectedPinPairs = new Set<string>();
 
+  // First route any explicit AI pinConnections with exact terminal coordinates
+  if (Array.isArray(pinConnections) && pinConnections.length > 0 && alignedComponents.length >= 2) {
+    const resolveComp = (ref: string) => {
+      const r = (ref || "").trim().toLowerCase();
+      return (
+        alignedComponents.find((c) => (c.id || "").toLowerCase() === r) ||
+        alignedComponents.find((c) => (c.name || "").trim().toLowerCase() === r) ||
+        alignedComponents.find((c) => (c.name || "").toLowerCase().includes(r))
+      );
+    };
+
+    pinConnections.forEach((conn, idx) => {
+      const cFrom = resolveComp(conn.fromComp);
+      const cTo = resolveComp(conn.toComp);
+      if (!cFrom || !cTo || cFrom.id === cTo.id) return;
+
+      const pinsA = getComponentPins(cFrom);
+      const pinsB = getComponentPins(cTo);
+      const pinIdxA = Math.min(Math.max(0, Math.round(conn.fromPin || 0)), Math.max(0, pinsA.length - 1));
+      const pinIdxB = Math.min(Math.max(0, Math.round(conn.toPin || 0)), Math.max(0, pinsB.length - 1));
+
+      const radA = ((cFrom.rotation || 0) * Math.PI) / 180;
+      const radB = ((cTo.rotation || 0) * Math.PI) / 180;
+
+      const pA = {
+        x: Math.round(cFrom.x + (pinsA[pinIdxA]?.x || 0) * Math.cos(radA) - (pinsA[pinIdxA]?.y || 0) * Math.sin(radA)),
+        y: Math.round(cFrom.y + (pinsA[pinIdxA]?.x || 0) * Math.sin(radA) + (pinsA[pinIdxA]?.y || 0) * Math.cos(radA)),
+      };
+      const pB = {
+        x: Math.round(cTo.x + (pinsB[pinIdxB]?.x || 0) * Math.cos(radB) - (pinsB[pinIdxB]?.y || 0) * Math.sin(radB)),
+        y: Math.round(cTo.y + (pinsB[pinIdxB]?.x || 0) * Math.sin(radB) + (pinsB[pinIdxB]?.y || 0) * Math.cos(radB)),
+      };
+
+      const key1 = `${cFrom.id}_${pinIdxA}-${cTo.id}_${pinIdxB}`;
+      const key2 = `${cTo.id}_${pinIdxB}-${cFrom.id}_${pinIdxA}`;
+      if (connectedPinPairs.has(key1) || connectedPinPairs.has(key2)) return;
+      connectedPinPairs.add(key1);
+
+      if (pA.x === pB.x && pA.y === pB.y) return;
+      alignedWires.push({
+        id: `net_wire_${idx}`,
+        type: "wire",
+        points: getCleanOrthogonalWire(pA, pB, Math.abs(pB.x - pA.x) >= Math.abs(pB.y - pA.y)),
+        color: conn.wireColor || "#4ade80",
+        width: 2,
+      });
+    });
+  }
+
   rawWires.forEach((w) => {
     if (!w.points || w.points.length < 2) return;
     const startRaw = w.points[0];
@@ -332,8 +391,8 @@ export function alignAndRouteConvertedCircuit(
   });
 
   // If wires were missing or incomplete (e.g. AI did not generate wires, or layout was reset),
-  // automatically create a pristine, closed circuit loop!
-  if (alignedWires.length < alignedComponents.length - 1 && alignedComponents.length >= 2) {
+  // automatically create a pristine, closed circuit loop when no explicit pinConnections exist.
+  if (pinConnections.length === 0 && alignedWires.length < Math.max(1, alignedComponents.length - 1) && alignedComponents.length >= 2) {
     alignedWires.length = 0; // Fresh clean wiring
 
     // Separate power source and circuit chain
@@ -566,8 +625,57 @@ export function alignAndRouteConvertedCircuit(
   };
 
   const alignedTraces: TraceEntity[] = [];
+  const connectedPcbPairs = new Set<string>();
 
-  if (rawTraces.length >= alignedPcbComponents.length - 1 && rawTraces.length > 0) {
+  if (Array.isArray(pinConnections) && pinConnections.length > 0 && alignedPcbComponents.length >= 2) {
+    const resolvePcbComp = (ref: string) => {
+      const r = (ref || "").trim().toLowerCase();
+      return (
+        alignedPcbComponents.find((c) => (c.id || "").toLowerCase() === r || (c.id || "").toLowerCase() === `pcb_${r}`) ||
+        alignedPcbComponents.find((c) => (c.name || "").trim().toLowerCase() === r) ||
+        alignedPcbComponents.find((c) => (c.name || "").toLowerCase().includes(r))
+      );
+    };
+
+    pinConnections.forEach((conn, i) => {
+      const cA = resolvePcbComp(conn.fromComp);
+      const cB = resolvePcbComp(conn.toComp);
+      if (!cA || !cB || cA.id === cB.id) return;
+
+      const pinsA = getPcbComponentPins(cA);
+      const pinsB = getPcbComponentPins(cB);
+      const pIdxA = Math.min(Math.max(0, Math.round(conn.fromPin || 0)), Math.max(0, pinsA.length - 1));
+      const pIdxB = Math.min(Math.max(0, Math.round(conn.toPin || 0)), Math.max(0, pinsB.length - 1));
+
+      const radA = ((cA.rotation || 0) * Math.PI) / 180;
+      const radB = ((cB.rotation || 0) * Math.PI) / 180;
+
+      const p1 = {
+        x: Math.round(cA.x + (pinsA[pIdxA]?.x || 0) * Math.cos(radA) - (pinsA[pIdxA]?.y || 0) * Math.sin(radA)),
+        y: Math.round(cA.y + (pinsA[pIdxA]?.x || 0) * Math.sin(radA) + (pinsA[pIdxA]?.y || 0) * Math.cos(radA)),
+      };
+      const p2 = {
+        x: Math.round(cB.x + (pinsB[pIdxB]?.x || 0) * Math.cos(radB) - (pinsB[pIdxB]?.y || 0) * Math.sin(radB)),
+        y: Math.round(cB.y + (pinsB[pIdxB]?.x || 0) * Math.sin(radB) + (pinsB[pIdxB]?.y || 0) * Math.cos(radB)),
+      };
+
+      const k1 = `${cA.id}_${pIdxA}-${cB.id}_${pIdxB}`;
+      const k2 = `${cB.id}_${pIdxB}-${cA.id}_${pIdxA}`;
+      if (connectedPcbPairs.has(k1) || connectedPcbPairs.has(k2)) return;
+      connectedPcbPairs.add(k1);
+
+      if (p1.x === p2.x && p1.y === p2.y) return;
+      alignedTraces.push({
+        id: `net_trace_${i}`,
+        type: "trace",
+        points: getProfessional45Trace(p1, p2),
+        layer: i % 3 === 2 ? "bottom" : "top",
+        width: 3.5,
+      });
+    });
+  }
+
+  if (alignedTraces.length === 0 && rawTraces.length >= alignedPcbComponents.length - 1 && rawTraces.length > 0) {
     rawTraces.forEach((tr, i) => {
       if (!tr.points || tr.points.length < 2) return;
       const startRaw = tr.points[0];
@@ -589,7 +697,7 @@ export function alignAndRouteConvertedCircuit(
         width: tr.width || 3.5,
       });
     });
-  } else if (alignedPcbComponents.length >= 2) {
+  } else if (alignedTraces.length === 0 && alignedPcbComponents.length >= 2) {
     // Generate clean 45-degree traces connecting component pads
     for (let i = 0; i < alignedPcbComponents.length - 1; i++) {
       const c1 = alignedPcbComponents[i];

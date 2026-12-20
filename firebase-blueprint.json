@@ -5,49 +5,124 @@
       "description": "User profile in AllvaTronics Pro",
       "type": "object",
       "properties": {
-        "uid": { "type": "string" },
-        "email": { "type": "string" },
-        "name": { "type": "string" },
-        "createdAt": { "type": "string" }
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
       },
-      "required": ["uid", "email"]
+      "required": ["uid", "email", "name", "createdAt"]
     },
     "Project": {
       "title": "Project",
-      "description": "Schematic and PCB design project",
+      "description": "Schematic, PCB, and MCU code project",
       "type": "object",
       "properties": {
-        "ownerId": { "type": "string" },
-        "name": { "type": "string" },
-        "elements": { "type": "string" },
-        "pcbElements": { "type": "string" },
-        "updateAt": { "type": "string" }
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "elements": {
+          "type": "string",
+          "maxLength": 850000
+        },
+        "pcbElements": {
+          "type": "string",
+          "maxLength": 850000
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "blocks": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "updateAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
       },
-      "required": ["ownerId", "name"]
+      "required": ["ownerId", "name", "elements", "pcbElements", "updateAt"]
     },
     "AllvaCreatorProject": {
       "title": "AllvaCreatorProject",
-      "description": "3D virtual breadboard / parts project",
+      "description": "3D virtual assembly and wiring project",
       "type": "object",
       "properties": {
-        "ownerId": { "type": "string" },
-        "name": { "type": "string" },
-        "desc": { "type": "string" },
-        "parts": { "type": "array" },
-        "wiringConnections": { "type": "array" },
-        "updatedAt": { "type": "string" }
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "desc": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "parts": {
+          "type": "array"
+        },
+        "wiringConnections": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
       },
-      "required": ["ownerId", "name"]
+      "required": ["ownerId", "name", "parts", "wiringConnections", "updatedAt"]
     },
     "UserChat": {
       "title": "UserChat",
       "description": "AI Assistant chat history per user",
       "type": "object",
       "properties": {
-        "messages": { "type": "array" },
-        "updatedAt": { "type": "string" }
+        "messages": {
+          "type": "array"
+        },
+        "creatorMessages": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
       },
-      "required": ["messages"]
+      "required": ["messages", "updatedAt"]
     }
   },
   "firestore": {
@@ -57,15 +132,15 @@
     },
     "/projects/{projectId}": {
       "schema": "Project",
-      "description": "Circuit and PCB projects created by users"
+      "description": "Circuit, PCB, and code projects owned by users"
     },
     "/allvacreator_projects/{projectId}": {
       "schema": "AllvaCreatorProject",
-      "description": "AllvaCreator 3D lab projects"
+      "description": "AllvaCreator 3D lab projects owned by users"
     },
     "/user_chats/{userId}": {
       "schema": "UserChat",
-      "description": "AI assistant conversation histories"
+      "description": "AI assistant conversation histories per user"
     }
   }
 }

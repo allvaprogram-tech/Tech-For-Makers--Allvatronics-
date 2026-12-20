@@ -3,19 +3,15 @@ import { ArrowRight, Mail, Lock, User, AlertCircle } from "lucide-react";
 import { motion } from "motion/react";
 import {
   auth,
-  db,
-  handleFirestoreError,
-  OperationType,
   isRemixed,
-  googleProvider
+  signInWithGoogle,
+  ensureUserProfile,
 } from "../firebase";
 import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signInAnonymously,
-  signInWithPopup
 } from "firebase/auth";
-import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
 
 export function WelcomeScreen({ onComplete }: { onComplete: () => void }) {
   const [isLogin, setIsLogin] = useState(false);
@@ -25,31 +21,9 @@ export function WelcomeScreen({ onComplete }: { onComplete: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  React.useEffect(() => {
-    // Redirect logic removed since Google login is removed
-  }, [onComplete]);
-
-  const saveUserToFirestore = async (user: any, nameStr: string) => {
-    if (isRemixed) return;
-    try {
-      const userRef = doc(db, "users", user.uid);
-      const userSnap = await getDoc(userRef);
-      if (!userSnap.exists()) {
-        await setDoc(userRef, {
-          email: user.email || "",
-          name: nameStr || user.displayName || "Utilizador",
-          createdAt: serverTimestamp(),
-        });
-      }
-    } catch (err: any) {
-      console.warn("Could not save user to DB, continuing anyway", err);
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isRemixed || auth.isDummy) {
-      // Mock login explicitly to let user proceed without errors in a remixed app
       onComplete();
       return;
     }
@@ -58,7 +32,8 @@ export function WelcomeScreen({ onComplete }: { onComplete: () => void }) {
 
     try {
       if (isLogin) {
-        await signInWithEmailAndPassword(auth, email, password);
+        const userCred = await signInWithEmailAndPassword(auth, email, password);
+        await ensureUserProfile(userCred.user, userCred.user.displayName || "Utilizador");
         onComplete();
       } else {
         const userCred = await createUserWithEmailAndPassword(
@@ -66,14 +41,14 @@ export function WelcomeScreen({ onComplete }: { onComplete: () => void }) {
           email,
           password,
         );
-        await saveUserToFirestore(userCred.user, name);
+        await ensureUserProfile(userCred.user, name);
         onComplete();
       }
     } catch (err: any) {
       console.warn("Login failed", err);
       if (err.code === "auth/operation-not-allowed") {
         setError(
-          "O login com Email/Senha não está ativado neste projeto. Por favor, ative no console do Firebase.",
+          "O login com Email/Senha não está ativado neste projeto. Utilize 'Continuar com o Google' acima.",
         );
       } else if (
         err.code === "auth/invalid-credential" ||
@@ -85,7 +60,7 @@ export function WelcomeScreen({ onComplete }: { onComplete: () => void }) {
       } else if (err.code === "auth/weak-password") {
         setError("A senha deve ter pelo menos 6 caracteres.");
       } else {
-        setError(err.message || "Ocorreu um erro.");
+        setError(err.message || "Ocorreu um erro ao autenticar.");
       }
     } finally {
       setLoading(false);
@@ -100,16 +75,20 @@ export function WelcomeScreen({ onComplete }: { onComplete: () => void }) {
     setError(null);
     setLoading(true);
     try {
-      if (!googleProvider) throw new Error("Google Provider not configured");
-      const userCred = await signInWithPopup(auth, googleProvider);
-      await saveUserToFirestore(userCred.user, userCred.user.displayName || "Utilizador");
+      await signInWithGoogle();
       onComplete();
     } catch (err: any) {
       console.warn("Google login failed", err);
-      if (err.code === 'auth/popup-closed-by-user') {
-        setError("O popup de login foi fechado antes de concluir.");
+      if (err.code === "auth/popup-closed-by-user") {
+        setError("A janela de login Google foi fechada antes de concluir.");
+      } else if (err.code === "auth/popup-blocked") {
+        setError("O navegador bloqueou o popup do Google. Permita popups para iniciar sessão.");
+      } else if (err.code === "auth/unauthorized-domain") {
+        setError("Domínio atual ainda não autorizado no Firebase Authentication.");
+      } else if (err.code === "auth/network-request-failed") {
+        setError("Sem ligação à internet para iniciar sessão com Google.");
       } else {
-        setError("O seu projeto Firebase encontra-se 'Em Teste' na Google Cloud. Aceda à Google Cloud Console (projecto gen-lang-client-0078931291) e adicione o seu email aos 'Test Users' no ecrã de consentimento OAuth, ou inicie sessão com Email e Palavra-passe abaixo.");
+        setError(err.message || "Não foi possível iniciar sessão com Google. Tente novamente.");
       }
     } finally {
       setLoading(false);

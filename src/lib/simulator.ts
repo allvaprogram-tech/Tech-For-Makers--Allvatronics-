@@ -519,7 +519,7 @@ export function simulateDC(
         resistors.push({ node1: n1, node2: n2, g: 1e-7 }); 
       } else if (comp.componentType === "ammeter") {
         vSources.push({ compId: comp.id, node1: n1, node2: n2, v: 0 }); // fonte 0V para medir corrente
-      } else if (comp.componentType === "switch") {
+      } else if (comp.componentType === "switch" || (comp.componentType as string) === "pushbutton") {
         const isClosed = comp.customProps?.closed;
         resistors.push({ node1: n1, node2: n2, g: isClosed ? 1 : 1e-9 }); // 1 ohm or 1000 Mohm
       } else if (comp.componentType === "transistor") {

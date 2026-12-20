@@ -36,7 +36,7 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
     }
   });
   const [activeTab, setActiveTab] = useState<
-    "home" | "components" | "pcb" | "projects" | "blueprint"
+    "home" | "components" | "projects" | "blueprint"
   >("projects");
 
   const [compSearch, setCompSearch] = useState("");
@@ -49,6 +49,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Placa baseada no chip ATmega328P. Ideal para prototipagem.",
       spec1: "Voltagem: 5V",
       spec2: "Pinos: 14 Dig / 6 Ana",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/38/Arduino_Uno_-_R3.jpg/330px-Arduino_Uno_-_R3.jpg",
+      illustration: "mcu" as const,
     },
     {
       name: "ESP32",
@@ -56,6 +58,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Chip de rede e dual-core.",
       spec1: "Voltagem: 3.3V",
       spec2: "Frequência: 160-240 MHz",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/33/Espressif_ESP-WROOM-32_Wi-Fi_%26_Bluetooth_Module.jpg/330px-Espressif_ESP-WROOM-32_Wi-Fi_%26_Bluetooth_Module.jpg",
+      illustration: "mcu" as const,
     },
     {
       name: "Raspberry Pi",
@@ -63,6 +67,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Mini computador completo (Linux).",
       spec1: "Voltagem: 5V",
       spec2: "GPIO: 40 pinos",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/73/Raspberry_Pi_1%2C_Pi_5%2C_Pi_400%2C_Pico_and_Zero_2_%28cropped%29.jpg/330px-Raspberry_Pi_1%2C_Pi_5%2C_Pi_400%2C_Pico_and_Zero_2_%28cropped%29.jpg",
+      illustration: "mcu" as const,
     },
     {
       name: "Led",
@@ -70,6 +76,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Diodo Emissor de Luz.",
       spec1: "Corrente máx: 20mA",
       spec2: "Queda de tensão: 1.8-3.3V",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c8/5mm_Red_LED.jpg/330px-5mm_Red_LED.jpg",
+      illustration: "led" as const,
     },
     {
       name: "Capacitor",
@@ -77,6 +85,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Armazena energia em campo elétrico.",
       spec1: "Unidade: Farads (F)",
       spec2: "Tipos: Cerâmico, Filme",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b9/Capacitors_%287189597135%29.jpg/330px-Capacitors_%287189597135%29.jpg",
+      illustration: "capacitor" as const,
     },
     {
       name: "Capacitor Eletrolítico",
@@ -84,6 +94,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Capacitor polarizado de grande valor.",
       spec1: "Possui polaridade",
       spec2: "Alta capacitância",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f6/Electrolytic_capacitors-P1090328.JPG/330px-Electrolytic_capacitors-P1090328.JPG",
+      illustration: "capacitor" as const,
     },
     {
       name: "Resistor",
@@ -91,6 +103,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Limita o fluxo de corrente (Lei de Ohm).",
       spec1: "Unidade: Ohms (Ω)",
       spec2: "Potência Típica: 1/4W",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/ce/Electronic-Axial-Lead-Resistors-Array.png/330px-Electronic-Axial-Lead-Resistors-Array.png",
+      illustration: "resistor" as const,
     },
     {
       name: "Indutor",
@@ -98,6 +112,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Armazena energia em campo magnético.",
       spec1: "Unidade: Henrys (H)",
       spec2: "Reativo a corrente alternada",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a1/Electronic_component_inductors.jpg/330px-Electronic_component_inductors.jpg",
+      illustration: "inductor" as const,
     },
     {
       name: "Diodo",
@@ -105,6 +121,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Permite corrente em única direção.",
       spec1: "V de bloqueio",
       spec2: "Queda silício: 0.7V",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d5/Diode-closeup.jpg/330px-Diode-closeup.jpg",
+      illustration: "diode" as const,
     },
     {
       name: "Transistor NPN",
@@ -112,6 +130,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Amplificador / Chave controlada por corrente base.",
       spec1: "Polaridade: NPN",
       spec2: "Conduz quando Vb > Ve",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/21/Transistorer_%28cropped%29.jpg/330px-Transistorer_%28cropped%29.jpg",
+      illustration: "transistor" as const,
     },
     {
       name: "Transistor PNP",
@@ -119,6 +139,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Semelhante ao NPN, ativado com tensão invertida na base.",
       spec1: "Polaridade: PNP",
       spec2: "Conduz quando Ve > Vb",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/21/Transistorer_%28cropped%29.jpg/330px-Transistorer_%28cropped%29.jpg",
+      illustration: "transistor" as const,
     },
     {
       name: "MOSFET Canal N",
@@ -126,6 +148,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Chave controlada por tensão no gate.",
       spec1: "Canal: N",
       spec2: "Alta impedância de entrada",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4f/D2PAK.JPG/330px-D2PAK.JPG",
+      illustration: "transistor" as const,
     },
     {
       name: "MOSFET Canal P",
@@ -133,6 +157,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Chave controlada por tensão, inverso do N.",
       spec1: "Canal: P",
       spec2: "Liga com Gate em GND",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4f/D2PAK.JPG/330px-D2PAK.JPG",
+      illustration: "transistor" as const,
     },
     {
       name: "Timer 555",
@@ -140,6 +166,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Usado para osciladores e timers.",
       spec1: "Modos: Astável, Mono",
       spec2: "Faixa de tensão: 4.5V-15V",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/21/Signetics_NE555N.JPG/330px-Signetics_NE555N.JPG",
+      illustration: "ic" as const,
     },
     {
       name: "Amplificador Op (OpAmp)",
@@ -147,6 +175,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Amplificador diferencial de alta impedância.",
       spec1: "Ganho ideal: Infinito",
       spec2: "Pinos: Inversor / Não-Inv",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/43/Ua741_opamp.jpg/330px-Ua741_opamp.jpg",
+      illustration: "ic" as const,
     },
     {
       name: "Portas Lógicas",
@@ -154,20 +184,71 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       desc: "Realiza álgebra booleana (AND, OR, NAND, XOR).",
       spec1: "Tecnologia: TTL/CMOS",
       spec2: "Série 74xx / 4000",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c6/TexasInstruments_7400_chip%2C_view_and_element_placement.jpg/330px-TexasInstruments_7400_chip%2C_view_and_element_placement.jpg",
+      illustration: "ic" as const,
     },
     {
       name: "Protoboard",
-      type: "Conectores e Placas",
-      desc: "Placa de ensaio para montagem rápida.",
+      type: "Placas & PCB",
+      desc: "Placa de ensaio reutilizável para montagem rápida sem solda.",
       spec1: "Barramentos de energia",
       spec2: "Trilhas de sinal",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e8/Breadboard.png/330px-Breadboard.png",
+      illustration: "pcb" as const,
+    },
+    {
+      name: "PCB Rígida (FR-4)",
+      type: "Placas & PCB",
+      desc: "Suporta e conecta componentes eletrônicos através de trilhas condutoras de cobre.",
+      spec1: "Substrato: Fibra FR-4",
+      spec2: "Trilhas: Cobre (Cu)",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a4/SEG_DVD_430_-_Printed_circuit_board-4276.jpg/330px-SEG_DVD_430_-_Printed_circuit_board-4276.jpg",
+      illustration: "pcb" as const,
+    },
+    {
+      name: "PCB Flexível (Poliimida)",
+      type: "Placas & PCB",
+      desc: "Circuitos montados em filme plástico flexível permitindo dobra em espaços apertados.",
+      spec1: "Base: Poliimida (Kapton)",
+      spec2: "Uso: Wearables e módulos",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c4/FPC_PANEL.pdf/page1-330px-FPC_PANEL.pdf.jpg",
+      illustration: "pcb" as const,
+    },
+    {
+      name: "Top Layer (Cobre Superior)",
+      type: "Camada PCB",
+      desc: "Camada de cobre na face superior da placa, representada em vermelho no editor.",
+      spec1: "Cor no editor: Vermelho",
+      spec2: "Roteamento SMD e sinais",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2a/Solderedjoint.jpg/330px-Solderedjoint.jpg",
+      illustration: "layer_top" as const,
+    },
+    {
+      name: "Bottom Layer (Cobre Inferior)",
+      type: "Camada PCB",
+      desc: "Camada de cobre na face inferior da placa, representada em azul no editor.",
+      spec1: "Cor no editor: Azul",
+      spec2: "Plano de terra e retornos",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f0/NatCopper.jpg/330px-NatCopper.jpg",
+      illustration: "layer_bottom" as const,
+    },
+    {
+      name: "Pads e Vias",
+      type: "Camada PCB",
+      desc: "Pads são pontos metálicos para soldar pinos; Vias são furos metalizados entre camadas.",
+      spec1: "Pads: THT e SMD",
+      spec2: "Vias: Conexão Top ↔ Bottom",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/57/Via_Types.svg/330px-Via_Types.svg.png",
+      illustration: "via" as const,
     },
     {
       name: "USB-C",
       type: "Conectores e Placas",
-      desc: "Conector de energia e dados.",
+      desc: "Conector reversível de alta potência e transmissão de dados.",
       spec1: "VCC e GND",
-      spec2: "D+ e D-",
+      spec2: "D+ / D- e CC1 / CC2",
+      imageUrl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e8/USB-C_plug%2C_focus_stacked.jpg/330px-USB-C_plug%2C_focus_stacked.jpg",
+      illustration: "connector" as const,
     }
   ];
 
@@ -177,6 +258,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
     desc: "Footprint / Símbolo customizado pelo usuário.",
     spec1: `Pads: ${c.pads?.length || 0}`,
     spec2: "Gerado no editor",
+    imageUrl: "",
+    illustration: "ic" as const,
     isCustom: true
   }));
 
@@ -184,12 +267,14 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
 
   const filteredLibrary = allLibraryItems.filter(item => {
     const matchesSearch = item.name.toLowerCase().includes(compSearch.toLowerCase()) || 
-                          item.type.toLowerCase().includes(compSearch.toLowerCase());
+                          item.type.toLowerCase().includes(compSearch.toLowerCase()) ||
+                          item.desc.toLowerCase().includes(compSearch.toLowerCase());
     
     if (!matchesSearch) return false;
     if (compCategory === "all") return true;
     if (compCategory === "passive") return item.type.includes("Passivo");
     if (compCategory === "ic") return item.type.includes("Integrado") || item.type.includes("Microcontrolador") || item.type.includes("Semicondutor");
+    if (compCategory === "pcb") return item.type.includes("PCB");
     if (compCategory === "connector") return item.type.includes("Conectores");
     if (compCategory === "custom") return (item as any).isCustom;
     return true;
@@ -272,16 +357,6 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
             <Cpu className="w-4 h-4 md:w-5 md:h-5 mr-1.5 md:mr-3 shrink-0" />
             <span className="font-medium text-xs md:text-sm whitespace-nowrap">
               Biblioteca
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("pcb")}
-            className={`flex-shrink-0 md:w-full flex items-center px-3 md:px-4 py-2 md:py-3 rounded-lg transition-colors ${activeTab === "pcb" ? "bg-teal-500/10 text-teal-400" : "text-gray-400 hover:text-white hover:bg-[#2d2d33]"}`}
-          >
-            <Layers className="w-4 h-4 md:w-5 md:h-5 mr-1.5 md:mr-3 shrink-0" />
-            <span className="font-medium text-xs md:text-sm whitespace-nowrap">
-              PCB
             </span>
           </button>
 
@@ -537,17 +612,17 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
         )}
 
         {activeTab === "components" && (
-          <div className="max-w-4xl mx-auto">
+          <div className="max-w-5xl mx-auto">
             <h1 className="text-xl font-bold text-white mb-1">
-              Biblioteca de Componentes
+              Biblioteca de Componentes & PCB
             </h1>
             <p className="text-xs text-gray-400 mb-4">
-              Informações resumidas dos componentes suportados na aplicação.
+              Catálogo visual com componentes eletrônicos, placas de circuito impresso e materiais de PCB.
             </p>
 
             <div className="flex flex-col md:flex-row md:items-center justify-between mb-4 gap-3 bg-[#16161a] p-3 rounded-lg border border-[#2d2d33]">
               <div className="flex overflow-x-auto scrollbar-hide md:custom-scrollbar space-x-1 pb-1 md:pb-0">
-                {['all', 'passive', 'ic', 'connector', 'custom'].map((cat) => (
+                {['all', 'passive', 'ic', 'pcb', 'connector', 'custom'].map((cat) => (
                   <button
                     key={cat}
                     onClick={() => setCompCategory(cat)}
@@ -555,7 +630,7 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
                       compCategory === cat ? "bg-teal-600 text-white" : "bg-[#2d2d33] text-gray-400 hover:bg-[#3d3d45]"
                     }`}
                   >
-                    {cat === 'all' ? 'Todos' : cat === 'passive' ? 'Passivos' : cat === 'ic' ? 'CIs/Semicondutores' : cat === 'connector' ? 'Conectores' : 'Customizados'}
+                    {cat === 'all' ? 'Todos' : cat === 'passive' ? 'Passivos' : cat === 'ic' ? 'CIs/Semicondutores' : cat === 'pcb' ? 'Placas & PCB' : cat === 'connector' ? 'Conectores' : 'Customizados'}
                   </button>
                 ))}
               </div>
@@ -563,7 +638,7 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
                 <Search className="w-4 h-4 absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-500" />
                 <input
                   type="text"
-                  placeholder="Buscar componente..."
+                  placeholder="Buscar componente ou PCB..."
                   value={compSearch}
                   onChange={(e) => setCompSearch(e.target.value)}
                   className="w-full bg-[#0f0f13] border border-[#2d2d33] rounded-md pl-9 pr-3 py-1.5 text-xs text-gray-200 placeholder-gray-500 focus:outline-none focus:border-teal-500/50 transition-colors"
@@ -588,138 +663,19 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
               )}
             </div>
 
-            <div className="mt-6 bg-blue-500/10 border border-blue-500/30 rounded-xl p-4 flex flex-col items-center justify-center text-center">
-              <Code className="w-6 h-6 text-blue-400 mb-2" />
-              <h3 className="text-md font-bold text-white mb-1">
-                Pronto para criar?
-              </h3>
-              <p className="text-blue-200 text-xs mb-4 max-w-md">
-                No editor você poderá arrastar componentes e conectá-los.
-              </p>
-              <button
-                onClick={onLaunchEditor}
-                className="bg-blue-600 hover:bg-blue-500 text-white px-4 py-1.5 rounded text-sm font-medium transition flex items-center"
-              >
-                Acessar Banco <ArrowRight className="w-3 h-3 ml-2" />
-              </button>
-            </div>
-          </div>
-        )}
-        {activeTab === "pcb" && (
-          <div className="max-w-4xl mx-auto">
-            <h1 className="text-xl font-bold text-white mb-1">Placas & PCB</h1>
-            <p className="text-xs text-gray-400 mb-4">
-              Conceitos fundamentais sobre fabricação de placas de circuito
-              impresso (PCB).
-            </p>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
-              <div className="bg-[#16161a] border border-[#2d2d33] rounded-lg p-3 shadow-lg">
-                <h3 className="text-sm font-bold text-teal-400 mb-1">
-                  Protoboard
-                </h3>
-                <p className="text-gray-300 text-[10px] mb-2 leading-relaxed">
-                  Usada para prototipagem rápida. Furos internamente conectados,
-                  permitindo montar sem solda.
-                </p>
-                <div className="text-[9px] text-gray-500 font-mono">
-                  - Vant: Reutilizável.
-                </div>
-                <div className="text-[9px] text-gray-500 font-mono">
-                  - Desvant: Mal contato.
-                </div>
-              </div>
-
-              <div className="bg-[#16161a] border border-[#2d2d33] rounded-lg p-3 shadow-lg">
-                <h3 className="text-sm font-bold text-teal-400 mb-1">
-                  PCB Rígida
-                </h3>
-                <p className="text-gray-300 text-[10px] mb-2 leading-relaxed">
-                  Suporta e conecta componentes eletrônicos através de trilhas
-                  condutoras de cobre.
-                </p>
-                <div className="text-[9px] text-gray-500 font-mono">
-                  - Substrato: FR-4.
-                </div>
-                <div className="text-[9px] text-gray-500 font-mono">
-                  - Trilhas: Cobre (Cu).
-                </div>
-              </div>
-
-              <div className="bg-[#16161a] border border-[#2d2d33] rounded-lg p-3 shadow-lg">
-                <h3 className="text-sm font-bold text-teal-400 mb-1">
-                  PCB Flexível
-                </h3>
-                <p className="text-gray-300 text-[10px] mb-2 leading-relaxed">
-                  Circuitos montados em plástico flexível (poliimida) permitindo
-                  ser dobrado.
-                </p>
-                <div className="text-[9px] text-gray-500 font-mono">
-                  - Uso: Espaços apertados.
-                </div>
-                <div className="text-[9px] text-gray-500 font-mono">
-                  - Durável e leve.
-                </div>
-              </div>
-            </div>
-
-            <h2 className="text-lg font-semibold text-white mb-3">
-              Camadas de uma PCB (Layers)
-            </h2>
-            <div className="bg-[#16161a] border border-[#2d2d33] rounded-xl overflow-hidden shadow-xl mb-6">
-              <ul className="divide-y divide-[#2d2d33] text-xs">
-                <li className="p-3 flex items-center">
-                  <div className="w-3 h-3 rounded-full bg-red-500 mr-3 shrink-0 shadow-[0_0_8px_rgba(239,68,68,0.6)]"></div>
-                  <div>
-                    <div className="font-bold text-white">
-                      Top Layer (Superior)
-                    </div>
-                    <div className="text-gray-400">
-                      Camada de cobre na parte superior, trilhas vermelhas no
-                      editor.
-                    </div>
-                  </div>
-                </li>
-                <li className="p-3 flex items-center">
-                  <div className="w-3 h-3 rounded-full bg-blue-500 mr-3 shrink-0 shadow-[0_0_8px_rgba(59,130,246,0.6)]"></div>
-                  <div>
-                    <div className="font-bold text-white">
-                      Bottom Layer (Inferior)
-                    </div>
-                    <div className="text-gray-400">
-                      Camada de cobre na base. Trilhas azuis no editor.
-                    </div>
-                  </div>
-                </li>
-                <li className="p-3 flex items-center">
-                  <div className="flex mr-3 shrink-0 items-center justify-center relative w-3 h-3">
-                    <div className="w-3 h-3 rounded-full border-2 border-yellow-500 absolute"></div>
-                    <div className="w-1.5 h-1.5 rounded-full bg-gray-500 absolute"></div>
-                  </div>
-                  <div>
-                    <div className="font-bold text-white">Pads e Vias</div>
-                    <div className="text-gray-400">
-                      Pads: pontos para soldar. Vias: furos metalizados que
-                      conectam camadas.
-                    </div>
-                  </div>
-                </li>
-              </ul>
-            </div>
-
-            <div className="bg-teal-500/10 border border-teal-500/30 rounded-xl p-4 flex flex-col items-center justify-center text-center">
+            <div className="mt-6 bg-teal-500/10 border border-teal-500/30 rounded-xl p-4 flex flex-col items-center justify-center text-center">
               <Layers className="w-6 h-6 text-teal-400 mb-2" />
               <h3 className="text-md font-bold text-white mb-1">
-                Simulação de PCB
+                Pronto para projetar seu circuito e PCB?
               </h3>
-              <p className="text-teal-200 text-xs mb-4 max-w-md">
-                Use o menu "Placa PCB" no painel superior para começar a rotear.
+              <p className="text-teal-200/80 text-xs mb-4 max-w-md">
+                Arraste os componentes no esquemático, roteie trilhas Top/Bottom e visualize tudo em 3D.
               </p>
               <button
                 onClick={onLaunchEditor}
                 className="bg-teal-600 hover:bg-teal-500 text-white px-4 py-1.5 rounded text-sm font-medium transition flex items-center"
               >
-                Abrir Editor PCB <ArrowRight className="w-3 h-3 ml-2" />
+                Abrir Editor de Circuitos & PCB <ArrowRight className="w-3 h-3 ml-2" />
               </button>
             </div>
           </div>
@@ -735,8 +691,8 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
         <ResistorCalculator onClose={() => setShowCalculator(false)} />
       )}
 
-      {/* Mobile Floating Action Button */}
-      {activeTab !== "blueprint" && (
+      {/* Mobile Floating Action Button (hidden in Projects and AllvaCreator tabs) */}
+      {activeTab !== "blueprint" && activeTab !== "projects" && (
         <div className="md:hidden fixed bottom-4 left-4 right-4 z-50">
           <button
             onClick={onLaunchEditor}
@@ -775,26 +731,161 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
   );
 }
 
-function ComponentCard({ name, type, desc, spec1, spec2 }: any) {
+function ComponentIllustration({ kind }: { kind?: string }) {
+  switch (kind) {
+    case "resistor":
+      return (
+        <svg viewBox="0 0 48 48" className="w-8 h-8 text-amber-400" fill="none">
+          <line x1="2" y1="24" x2="11" y2="24" stroke="#9ca3af" strokeWidth="2.5" />
+          <line x1="37" y1="24" x2="46" y2="24" stroke="#9ca3af" strokeWidth="2.5" />
+          <rect x="11" y="16" width="26" height="16" rx="4" fill="#d6b48c" stroke="#a67c52" strokeWidth="1.5" />
+          <rect x="15" y="16" width="3" height="16" fill="#7c2d12" />
+          <rect x="21" y="16" width="3" height="16" fill="#111827" />
+          <rect x="27" y="16" width="3" height="16" fill="#dc2626" />
+          <rect x="32" y="16" width="2.5" height="16" fill="#eab308" />
+        </svg>
+      );
+    case "led":
+      return (
+        <svg viewBox="0 0 48 48" className="w-8 h-8" fill="none">
+          <line x1="19" y1="28" x2="19" y2="43" stroke="#9ca3af" strokeWidth="2" />
+          <line x1="29" y1="28" x2="29" y2="41" stroke="#9ca3af" strokeWidth="2" />
+          <path d="M15 28V19a9 9 0 0118 0v9H15z" fill="#ef4444" fillOpacity="0.85" stroke="#fca5a5" strokeWidth="1.5" />
+          <rect x="13" y="26" width="22" height="4" rx="1.5" fill="#dc2626" />
+          <circle cx="21" cy="17" r="2.2" fill="#fecaca" fillOpacity="0.7" />
+        </svg>
+      );
+    case "capacitor":
+      return (
+        <svg viewBox="0 0 48 48" className="w-8 h-8" fill="none">
+          <line x1="19" y1="29" x2="19" y2="43" stroke="#9ca3af" strokeWidth="2" />
+          <line x1="29" y1="29" x2="29" y2="43" stroke="#9ca3af" strokeWidth="2" />
+          <rect x="13" y="10" width="22" height="20" rx="3" fill="#0284c7" stroke="#38bdf8" strokeWidth="1.5" />
+          <rect x="28" y="10" width="5" height="20" fill="#bae6fd" fillOpacity="0.45" />
+          <ellipse cx="24" cy="10" rx="11" ry="2.5" fill="#cbd5e1" />
+        </svg>
+      );
+    case "inductor":
+      return (
+        <svg viewBox="0 0 48 48" className="w-8 h-8" fill="none">
+          <path d="M4 28h6c0-7 6-7 6 0c0-7 6-7 6 0c0-7 6-7 6 0c0-7 6-7 6 0h10" stroke="#f59e0b" strokeWidth="3" strokeLinecap="round" />
+          <line x1="10" y1="15" x2="38" y2="15" stroke="#64748b" strokeWidth="2" />
+        </svg>
+      );
+    case "diode":
+      return (
+        <svg viewBox="0 0 48 48" className="w-8 h-8" fill="none">
+          <line x1="4" y1="24" x2="13" y2="24" stroke="#9ca3af" strokeWidth="2.5" />
+          <line x1="35" y1="24" x2="44" y2="24" stroke="#9ca3af" strokeWidth="2.5" />
+          <rect x="13" y="16" width="22" height="16" rx="2" fill="#1f2937" stroke="#4b5563" strokeWidth="1.5" />
+          <rect x="29" y="16" width="4" height="16" fill="#e5e7eb" />
+        </svg>
+      );
+    case "transistor":
+      return (
+        <svg viewBox="0 0 48 48" className="w-8 h-8" fill="none">
+          <line x1="16" y1="26" x2="16" y2="42" stroke="#9ca3af" strokeWidth="2" />
+          <line x1="24" y1="26" x2="24" y2="42" stroke="#9ca3af" strokeWidth="2" />
+          <line x1="32" y1="26" x2="32" y2="42" stroke="#9ca3af" strokeWidth="2" />
+          <path d="M13 13h22v14H13z" fill="#1e293b" stroke="#64748b" strokeWidth="1.5" />
+          <rect x="15" y="7" width="18" height="6" fill="#94a3b8" rx="1" />
+          <circle cx="24" cy="10" r="1.8" fill="#0f172a" />
+        </svg>
+      );
+    case "pcb":
+      return (
+        <svg viewBox="0 0 48 48" className="w-8 h-8" fill="none">
+          <rect x="6" y="10" width="36" height="28" rx="3" fill="#065f46" stroke="#34d399" strokeWidth="1.5" />
+          <path d="M12 18h10l4 6h10" stroke="#fbbf24" strokeWidth="2" strokeLinecap="round" />
+          <path d="M12 30h8l4-4h12" stroke="#34d399" strokeWidth="1.8" strokeLinecap="round" />
+          <circle cx="12" cy="18" r="2.2" fill="#fbbf24" />
+          <circle cx="36" cy="24" r="2.2" fill="#fbbf24" />
+          <circle cx="12" cy="30" r="2.2" fill="#fbbf24" />
+        </svg>
+      );
+    case "layer_top":
+      return (
+        <svg viewBox="0 0 48 48" className="w-8 h-8" fill="none">
+          <rect x="8" y="10" width="32" height="28" rx="3" fill="#450a0a" stroke="#ef4444" strokeWidth="1.5" />
+          <path d="M13 17h14l6 7v7" stroke="#ef4444" strokeWidth="2.5" strokeLinecap="round" />
+          <circle cx="13" cy="17" r="2.5" fill="#fca5a5" />
+          <circle cx="33" cy="31" r="2.5" fill="#fca5a5" />
+        </svg>
+      );
+    case "layer_bottom":
+      return (
+        <svg viewBox="0 0 48 48" className="w-8 h-8" fill="none">
+          <rect x="8" y="10" width="32" height="28" rx="3" fill="#172554" stroke="#3b82f6" strokeWidth="1.5" />
+          <path d="M13 31h14l6-7v-7" stroke="#60a5fa" strokeWidth="2.5" strokeLinecap="round" />
+          <circle cx="13" cy="31" r="2.5" fill="#bfdbfe" />
+          <circle cx="33" cy="17" r="2.5" fill="#bfdbfe" />
+        </svg>
+      );
+    case "via":
+      return (
+        <svg viewBox="0 0 48 48" className="w-8 h-8" fill="none">
+          <circle cx="24" cy="24" r="14" fill="#ca8a04" fillOpacity="0.25" stroke="#eab308" strokeWidth="3" />
+          <circle cx="24" cy="24" r="6" fill="#0f0f13" stroke="#9ca3af" strokeWidth="1.5" />
+        </svg>
+      );
+    case "connector":
+      return (
+        <svg viewBox="0 0 48 48" className="w-8 h-8" fill="none">
+          <rect x="8" y="16" width="32" height="16" rx="7" fill="#334155" stroke="#94a3b8" strokeWidth="2" />
+          <rect x="14" y="22" width="20" height="4" rx="2" fill="#0f172a" stroke="#fbbf24" strokeWidth="1" />
+        </svg>
+      );
+    case "mcu":
+    case "ic":
+    default:
+      return (
+        <svg viewBox="0 0 48 48" className="w-8 h-8" fill="none">
+          <rect x="13" y="13" width="22" height="22" rx="2" fill="#1e293b" stroke="#2dd4bf" strokeWidth="1.5" />
+          <path d="M18 8v5M24 8v5M30 8v5M18 35v5M24 35v5M30 35v5M8 18h5M8 24h5M8 30h5M35 18h5M35 24h5M35 30h5" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
+          <circle cx="18" cy="18" r="1.5" fill="#2dd4bf" />
+        </svg>
+      );
+  }
+}
+
+function ComponentCard({ name, type, desc, spec1, spec2, imageUrl, illustration }: any) {
+  const [imgError, setImgError] = useState(false);
+
   return (
-    <div className="bg-[#16161a] border border-[#2d2d33] rounded-lg p-3 hover:border-teal-500/50 transition duration-300 shadow-lg">
-      <div className="flex flex-col mb-1">
-        <h3 className="text-sm font-bold text-teal-400">{name}</h3>
-        <span className="text-[8px] uppercase font-bold tracking-wider text-gray-500 bg-[#0f0f13] px-1.5 py-0.5 mt-1 self-start rounded border border-[#2d2d33]">
-          {type}
-        </span>
+    <div className="bg-[#16161a] border border-[#2d2d33] rounded-lg p-3 hover:border-teal-500/50 transition duration-300 shadow-lg flex flex-col">
+      <div className="flex items-start gap-2.5 mb-2">
+        <div className="w-12 h-12 rounded-lg bg-[#0f0f13] border border-[#2d2d33] flex items-center justify-center overflow-hidden shrink-0">
+          {imageUrl && !imgError ? (
+            <img
+              src={imageUrl}
+              alt={name}
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              onError={() => setImgError(true)}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <ComponentIllustration kind={illustration} />
+          )}
+        </div>
+        <div className="flex flex-col min-w-0 flex-1">
+          <h3 className="text-sm font-bold text-teal-400 leading-tight break-words">{name}</h3>
+          <span className="text-[8px] uppercase font-bold tracking-wider text-gray-400 bg-[#0f0f13] px-1.5 py-0.5 mt-1 self-start rounded border border-[#2d2d33]">
+            {type}
+          </span>
+        </div>
       </div>
-      <p className="text-[10px] text-gray-300 mb-2 line-clamp-2 leading-snug">
+      <p className="text-[10px] text-gray-300 mb-2 line-clamp-2 leading-snug flex-1">
         {desc}
       </p>
       <div className="space-y-0.5 border-t border-[#2d2d33]/50 pt-2">
         <div className="flex items-center text-[9px] text-gray-400 font-mono">
-          <span className="w-1 h-1 rounded-full bg-gray-500 mr-1.5"></span>
-          {spec1}
+          <span className="w-1 h-1 rounded-full bg-gray-500 mr-1.5 shrink-0"></span>
+          <span className="truncate">{spec1}</span>
         </div>
         <div className="flex items-center text-[9px] text-gray-400 font-mono">
-          <span className="w-1 h-1 rounded-full bg-gray-500 mr-1.5"></span>
-          {spec2}
+          <span className="w-1 h-1 rounded-full bg-gray-500 mr-1.5 shrink-0"></span>
+          <span className="truncate">{spec2}</span>
         </div>
       </div>
     </div>

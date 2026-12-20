@@ -6,6 +6,33 @@ export type PcbToolType = 'select' | 'trace' | PcbComponentType | 'board' | 'era
 
 export type EditorMode = 'schematic' | 'pcb';
 
+export type BlockCategory = 'event' | 'io' | 'control' | 'logic' | 'serial';
+export type BlockType =
+  | 'start'
+  | 'forever'
+  | 'set_pin'
+  | 'pwm_pin'
+  | 'delay'
+  | 'repeat'
+  | 'if_condition'
+  | 'else_branch'
+  | 'end_block'
+  | 'serial_print'
+  | 'set_var'
+  | 'comment';
+
+export interface BlockNode {
+  id: string;
+  type: BlockType;
+  pin?: number | string;
+  value?: string;
+  count?: number;
+  varName?: string;
+  sensorType?: 'digital' | 'analog' | 'variable';
+  operator?: '==' | '!=' | '>' | '<' | '>=' | '<=';
+  compareValue?: string;
+  text?: string;
+}
 
 export interface Point {
   x: number;

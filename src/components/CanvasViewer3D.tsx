@@ -15,10 +15,341 @@ import { useEditor } from "../store";
 import { Point } from "../types";
 import { simulateDC } from "../lib/simulator";
 import { pinMap, getPcbComponentPins } from "../lib/pinmap";
-import { getResistorColors } from "./Symbols";
+import { stepMcuSimulation, stopAllMcus } from "../lib/mcuRunner";
+import { getComponentPhysicalDimensions } from "../lib/dimensions3d";
 import { calculateNets } from "./CanvasEditor";
 import { Line as Line3D } from "@react-three/drei";
 import { BuzzerAudio } from "../lib/BuzzerAudio";
+import { v4 as uuidv4 } from "uuid";
+import { Ruler, Play, Square, SlidersHorizontal } from "lucide-react";
+
+function DimensionCaliper3D({
+  widthScene,
+  depthScene,
+  heightScene,
+  lengthMm,
+  widthMm,
+  heightMm,
+  selected,
+  showAllDetails,
+  baseY = 0.25,
+}: {
+  widthScene: number;
+  depthScene: number;
+  heightScene: number;
+  lengthMm: number;
+  widthMm: number;
+  heightMm: number;
+  selected: boolean;
+  showAllDetails: boolean;
+  baseY?: number;
+}) {
+  const hw = Math.max(8, widthScene / 2);
+  const hd = Math.max(8, depthScene / 2);
+  const h = Math.max(4, heightScene);
+  const tick = 2.4;
+  const offset = 5.5;
+  const lineW = selected ? 2.0 : 1.2;
+  const xColor = selected ? "#2dd4bf" : "#14b8a6";
+  const zColor = selected ? "#38bdf8" : "#0ea5e9";
+  const yColor = "#fbbf24";
+  const fontSizeX = Math.min(5.5, Math.max(3.2, widthScene * 0.1));
+  const fontSizeZ = Math.min(5.5, Math.max(3.2, depthScene * 0.1));
+
+  return (
+    <group>
+      {/* Highlight border when selected */}
+      {selected && (
+        <Line3D
+          points={[
+            [-hw - 1.5, baseY + 0.15, -hd - 1.5],
+            [hw + 1.5, baseY + 0.15, -hd - 1.5],
+            [hw + 1.5, baseY + 0.15, hd + 1.5],
+            [-hw - 1.5, baseY + 0.15, hd + 1.5],
+            [-hw - 1.5, baseY + 0.15, -hd - 1.5],
+          ]}
+          color="#2dd4bf"
+          lineWidth={2}
+        />
+      )}
+
+      {/* Length (X) caliper */}
+      <Line3D
+        points={[
+          [-hw, baseY, hd + offset],
+          [hw, baseY, hd + offset],
+        ]}
+        color={xColor}
+        lineWidth={lineW}
+      />
+      <Line3D
+        points={[
+          [-hw, baseY, hd + 1.5],
+          [-hw, baseY, hd + offset + tick],
+        ]}
+        color={xColor}
+        lineWidth={1}
+      />
+      <Line3D
+        points={[
+          [hw, baseY, hd + 1.5],
+          [hw, baseY, hd + offset + tick],
+        ]}
+        color={xColor}
+        lineWidth={1}
+      />
+      <Text
+        position={[0, baseY + 0.3, hd + offset + 4.8]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        fontSize={fontSizeX}
+        color={selected ? "#5eead4" : "#99f6e4"}
+        anchorX="center"
+        anchorY="middle"
+        outlineWidth={0.35}
+        outlineColor="#000000"
+      >
+        {`${lengthMm.toFixed(1)} mm`}
+      </Text>
+
+      {/* Width (Z) caliper */}
+      <Line3D
+        points={[
+          [hw + offset, baseY, -hd],
+          [hw + offset, baseY, hd],
+        ]}
+        color={zColor}
+        lineWidth={lineW}
+      />
+      <Line3D
+        points={[
+          [hw + 1.5, baseY, -hd],
+          [hw + offset + tick, baseY, -hd],
+        ]}
+        color={zColor}
+        lineWidth={1}
+      />
+      <Line3D
+        points={[
+          [hw + 1.5, baseY, hd],
+          [hw + offset + tick, baseY, hd],
+        ]}
+        color={zColor}
+        lineWidth={1}
+      />
+      <Text
+        position={[hw + offset + 5.0, baseY + 0.3, 0]}
+        rotation={[-Math.PI / 2, 0, Math.PI / 2]}
+        fontSize={fontSizeZ}
+        color={selected ? "#7dd3fc" : "#bae6fd"}
+        anchorX="center"
+        anchorY="middle"
+        outlineWidth={0.35}
+        outlineColor="#000000"
+      >
+        {`${widthMm.toFixed(1)} mm`}
+      </Text>
+
+      {/* Height (Y) caliper */}
+      {(selected || showAllDetails) && (
+        <group>
+          <Line3D
+            points={[
+              [-hw - offset, baseY, hd],
+              [-hw - offset, baseY + h, hd],
+            ]}
+            color={yColor}
+            lineWidth={lineW}
+          />
+          <Line3D
+            points={[
+              [-hw - 1.5, baseY, hd],
+              [-hw - offset - tick, baseY, hd],
+            ]}
+            color={yColor}
+            lineWidth={1}
+          />
+          <Line3D
+            points={[
+              [-hw - 1.5, baseY + h, hd],
+              [-hw - offset - tick, baseY + h, hd],
+            ]}
+            color={yColor}
+            lineWidth={1}
+          />
+          <Text
+            position={[-hw - offset - 3.5, baseY + h / 2, hd]}
+            fontSize={3.6}
+            color="#fde68a"
+            anchorX="right"
+            anchorY="middle"
+            outlineWidth={0.35}
+            outlineColor="#000000"
+          >
+            {`A: ${heightMm.toFixed(1)} mm`}
+          </Text>
+        </group>
+      )}
+    </group>
+  );
+}
+
+function PcbBoardCalipers3D({
+  width,
+  height,
+  selected,
+}: {
+  width: number;
+  height: number;
+  selected: boolean;
+}) {
+  const hw = width / 2;
+  const hd = height / 2;
+  const offset = 16;
+  const y = 0.2;
+  const col = selected ? "#2dd4bf" : "#38bdf8";
+
+  return (
+    <group>
+      {/* Front Width Caliper */}
+      <Line3D
+        points={[
+          [-hw, y, hd + offset],
+          [hw, y, hd + offset],
+        ]}
+        color={col}
+        lineWidth={selected ? 2.2 : 1.5}
+      />
+      <Line3D
+        points={[
+          [-hw, y, hd + 3],
+          [-hw, y, hd + offset + 5],
+        ]}
+        color={col}
+        lineWidth={1.2}
+      />
+      <Line3D
+        points={[
+          [hw, y, hd + 3],
+          [hw, y, hd + offset + 5],
+        ]}
+        color={col}
+        lineWidth={1.2}
+      />
+      <Text
+        position={[0, y + 0.3, hd + offset + 8]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        fontSize={7.5}
+        fontWeight="bold"
+        color="#5eead4"
+        anchorX="center"
+        anchorY="middle"
+        outlineWidth={0.5}
+        outlineColor="#000000"
+      >
+        {`Placa: ${Math.round(width)} mm`}
+      </Text>
+
+      {/* Right Height Caliper */}
+      <Line3D
+        points={[
+          [hw + offset, y, -hd],
+          [hw + offset, y, hd],
+        ]}
+        color={col}
+        lineWidth={selected ? 2.2 : 1.5}
+      />
+      <Line3D
+        points={[
+          [hw + 3, y, -hd],
+          [hw + offset + 5, y, -hd],
+        ]}
+        color={col}
+        lineWidth={1.2}
+      />
+      <Line3D
+        points={[
+          [hw + 3, y, hd],
+          [hw + offset + 5, y, hd],
+        ]}
+        color={col}
+        lineWidth={1.2}
+      />
+      <Text
+        position={[hw + offset + 9, y + 0.3, 0]}
+        rotation={[-Math.PI / 2, 0, Math.PI / 2]}
+        fontSize={7.5}
+        fontWeight="bold"
+        color="#7dd3fc"
+        anchorX="center"
+        anchorY="middle"
+        outlineWidth={0.5}
+        outlineColor="#000000"
+      >
+        {`${Math.round(height)} mm`}
+      </Text>
+
+      {/* Thickness indicator */}
+      <Line3D
+        points={[
+          [-hw - 10, 0, hd],
+          [-hw - 10, -1.6, hd],
+        ]}
+        color="#fbbf24"
+        lineWidth={1.8}
+      />
+      <Text
+        position={[-hw - 14, -0.8, hd + 6]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        fontSize={4.8}
+        color="#fde68a"
+        anchorX="right"
+        anchorY="middle"
+        outlineWidth={0.35}
+        outlineColor="#000000"
+      >
+        {"1.6 mm FR4"}
+      </Text>
+    </group>
+  );
+}
+
+function ScaleReferenceBar3D({ position }: { position: [number, number, number] }) {
+  return (
+    <group position={position}>
+      <Line3D
+        points={[
+          [-25, 0, 0],
+          [25, 0, 0],
+        ]}
+        color="#2dd4bf"
+        lineWidth={2}
+      />
+      {[-25, -15, -5, 5, 15, 25].map((tx, idx) => (
+        <Line3D
+          key={idx}
+          points={[
+            [tx, 0, -2],
+            [tx, 0, 2],
+          ]}
+          color="#2dd4bf"
+          lineWidth={1.4}
+        />
+      ))}
+      <Text
+        position={[0, 0.2, 6.5]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        fontSize={5.5}
+        color="#5eead4"
+        anchorX="center"
+        anchorY="middle"
+        outlineWidth={0.4}
+        outlineColor="#000000"
+      >
+        {"Escala 1:1 (50 mm)"}
+      </Text>
+    </group>
+  );
+}
 
 function CurvedWire({ pts, isAlive, baseColor, cyb }: { pts: Point[], isAlive: boolean, baseColor: string, cyb: number }) {
   if (!pts || pts.length < 2) return null;
@@ -202,10 +533,30 @@ function Logo3D({ position, scale = 1 }: { position: [number, number, number], s
 }
 
 export function CanvasViewer3D() {
-  const { elements, pcbElements, isSimulating, mode, showPcbComponents, updateElement } = useEditor();
+  const {
+    elements,
+    setElements,
+    pcbElements,
+    setPcbElements,
+    isSimulating,
+    setIsSimulating,
+    mode,
+    showPcbComponents,
+    selectedIds,
+    setSelectedIds,
+    code,
+  } = useEditor();
 
   const [simTime, setSimTime] = useState(0);
   const [lightIntensity, setLightIntensity] = useState(1.0);
+  const [showMeasurements, setShowMeasurements] = useState(true);
+  const [measureScope, setMeasureScope] = useState<"all" | "selected">("all");
+
+  useEffect(() => {
+    if (!isSimulating) {
+      stopAllMcus();
+    }
+  }, [isSimulating]);
 
   useEffect(() => {
     let frameId: number;
@@ -285,8 +636,9 @@ export function CanvasViewer3D() {
         readings: {} as Record<string, string>,
         pointVoltages: {} as Record<string, number>,
       };
+    stepMcuSimulation(elements, isSimulating, code);
     return simulateDC(elements, pinMap, simTime);
-  }, [elements, isSimulating, simTime]);
+  }, [elements, isSimulating, simTime, code]);
 
   const boardEl = useMemo(() => pcbElements.find((el) => el.type === "board") as any, [pcbElements]);
   const boardShape = useMemo(() => {
@@ -483,6 +835,81 @@ export function CanvasViewer3D() {
     };
   }, [elements]);
 
+  const selectedInfo = useMemo(() => {
+    const selId = selectedIds[0];
+    if (!selId) return null;
+    const activeList = mode === "schematic" ? elements : pcbElements;
+    const item = activeList.find((el) => el.id === selId) as any;
+    if (!item) return null;
+    if (item.type === "board") {
+      return {
+        id: item.id,
+        title: "Placa PCB",
+        subtitle: `${Math.round(Number(item.width) || boardShape.width)} × ${Math.round(Number(item.height) || boardShape.height)} × 1.6 mm`,
+        detail: `${item.customProps?.layers || 2} camadas · FR4`,
+      };
+    }
+    if (item.type === "component" || item.type === "pcb_component") {
+      const phys = getComponentPhysicalDimensions(item.componentType);
+      return {
+        id: item.id,
+        title: item.name ? `${item.name} · ${phys.label}` : phys.label,
+        subtitle: `${phys.lengthMm} × ${phys.widthMm} × ${phys.heightMm} mm`,
+        detail: phys.packageNote || "",
+      };
+    }
+    return null;
+  }, [selectedIds, mode, elements, pcbElements, boardShape]);
+
+  const handleToggleInteractiveSwitch = (schComponentId: string, selectId: string) => {
+    if (!isSimulating) {
+      setIsSimulating(true);
+    }
+    setElements((prev) =>
+      prev.map((item) =>
+        item.id === schComponentId
+          ? {
+              ...item,
+              customProps: {
+                ...(item as any).customProps,
+                closed: !((item as any).customProps?.closed),
+              },
+            }
+          : item,
+      ),
+    );
+    setSelectedIds([selectId]);
+  };
+
+  const handleInspectElement3D = (elId: string) => {
+    setSelectedIds([elId]);
+    window.dispatchEvent(new CustomEvent("open-properties-panel"));
+  };
+
+  const handleInspectBoard3D = () => {
+    if (boardEl) {
+      setSelectedIds([boardEl.id]);
+    } else {
+      const newBoardId = uuidv4();
+      setPcbElements((prev) => [
+        ...prev,
+        {
+          id: newBoardId,
+          type: "board",
+          x: Math.round(boardShape.center.x - boardShape.width / 2),
+          y: Math.round(boardShape.center.y - boardShape.height / 2),
+          width: Math.round(boardShape.width),
+          height: Math.round(boardShape.height),
+          boardShape: "rect",
+          boardColor: "green",
+          traceColor: "silver",
+        },
+      ]);
+      setSelectedIds([newBoardId]);
+    }
+    window.dispatchEvent(new CustomEvent("open-properties-panel"));
+  };
+
   return (
     <div className="w-full h-full bg-[#16161a] m-0 p-0 overflow-hidden outline-none relative">
       {/* Audio Engine */}
@@ -491,11 +918,78 @@ export function CanvasViewer3D() {
         .map((buzzer) => (
           <BuzzerAudio key={buzzer.id} isAlive={isSimulating && circuitState.active.has(buzzer.id)} />
         ))}
-        
-      {/* Overlay controls could go here */}
-      <div className="absolute top-4 left-4 z-10 pointer-events-none text-white/50 text-xs font-mono uppercase tracking-wider font-bold shadow-sm">
-        3D Visualizer Engine
+
+      {/* Top HUD: Real-Size Perspective Measurements & Controls */}
+      <div className="absolute top-3 left-3 right-3 z-10 flex flex-wrap items-start justify-between gap-2 pointer-events-none">
+        <div className="flex flex-col gap-1.5 pointer-events-auto">
+          <div className="flex items-center gap-2 bg-[#16161a]/90 backdrop-blur-md px-3 py-1.5 rounded-lg border border-[#2d2d33] shadow-lg">
+            <Ruler className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+            <span className="text-[11px] font-mono uppercase tracking-wider font-bold text-gray-200">
+              Medidas 1:1 (mm)
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowMeasurements((v) => !v)}
+              className={`ml-1 px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                showMeasurements
+                  ? "bg-teal-600/30 text-teal-300 border border-teal-500/40"
+                  : "bg-[#23232a] text-gray-400 border border-[#32323a]"
+              }`}
+            >
+              {showMeasurements ? "Visível" : "Oculto"}
+            </button>
+            {showMeasurements && (
+              <button
+                type="button"
+                onClick={() => setMeasureScope((s) => (s === "all" ? "selected" : "all"))}
+                className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#23232a] hover:bg-[#2f2f38] text-sky-300 border border-[#32323a] transition-colors"
+              >
+                {measureScope === "all" ? "Todos" : "Selecionado"}
+              </button>
+            )}
+          </div>
+          <div className="bg-[#16161a]/80 backdrop-blur-md px-2.5 py-1 rounded-md border border-[#2d2d33]/80 text-[10px] text-gray-400">
+            Toque no botão/interruptor para simular · Toque na PCB ou peça para especificações
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => setIsSimulating(!isSimulating)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold shadow-lg border transition-colors ${
+              isSimulating
+                ? "bg-red-600/90 hover:bg-red-500 text-white border-red-400/50"
+                : "bg-emerald-600/90 hover:bg-emerald-500 text-white border-emerald-400/50"
+            }`}
+          >
+            {isSimulating ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+            <span>{isSimulating ? "Parar" : "Simular"}</span>
+          </button>
+        </div>
       </div>
+
+      {/* Selected Component / PCB Measurement & Spec Card */}
+      {selectedInfo && (
+        <div className="absolute bottom-4 right-4 z-10 bg-[#16161a]/92 backdrop-blur-md p-3 rounded-xl border border-teal-500/40 shadow-2xl max-w-[235px] pointer-events-auto">
+          <div className="flex items-start justify-between gap-2 mb-1">
+            <span className="text-xs font-bold text-white leading-tight truncate">{selectedInfo.title}</span>
+          </div>
+          <div className="text-[11px] font-mono font-semibold text-teal-300">{selectedInfo.subtitle}</div>
+          {selectedInfo.detail && (
+            <div className="text-[10px] text-gray-400 mt-0.5">{selectedInfo.detail}</div>
+          )}
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("open-properties-panel"))}
+            className="mt-2 w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-[11px] font-semibold transition-colors"
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            Ver Especificações
+          </button>
+        </div>
+      )}
+
       <div className="absolute bottom-4 left-4 z-10 flex flex-col gap-1 bg-[#16161a]/80 backdrop-blur-md p-3 rounded-lg border border-[#2d2d33] shadow-lg pointer-events-auto">
         <label className="text-white/70 text-[10px] font-mono uppercase tracking-wider">Luz de Estúdio</label>
         <input 
@@ -723,18 +1217,21 @@ export function CanvasViewer3D() {
   
   sY = s;
 
-  let Component3D = (
+                  const isSwitch = compType === "switch" || compType === "pushbutton";
+                  const isSelected = selectedIds.includes(el.id);
+                  const phys = getComponentPhysicalDimensions(compType);
 
+                  let Component3D = (
                     <HighQualityMesh
                       id={el.id}
                       type={compType}
                       isActive={isActive}
                       isBroken={isBroken}
-                      isClosed={compType === "switch" && (el as any).customProps?.closed}
+                      isClosed={isSwitch && (el as any).customProps?.closed}
                       reading={circuitState.readings[el.id]}
                       customProps={(el as any).customProps}
-            value={(el as any).value}
-            isPCB={false}
+                      value={(el as any).value}
+                      isPCB={false}
                     />
                   );
 
@@ -744,28 +1241,35 @@ export function CanvasViewer3D() {
                       position={[cx, cy, cz]}
                       rotation={[0, -rot, 0]}
                       onClick={(e) => {
-                        if (isSimulating && compType === "switch") {
-                          e.stopPropagation();
-                          updateElement(el.id, {
-                            customProps: {
-                              ...(el as any).customProps,
-                              closed: !(el as any).customProps?.closed,
-                            },
-                          });
+                        if (e.delta > 6) return;
+                        e.stopPropagation();
+                        if (isSwitch) {
+                          handleToggleInteractiveSwitch(el.id, el.id);
+                        } else {
+                          handleInspectElement3D(el.id);
                         }
                       }}
                       onPointerOver={(e) => {
-                        if (isSimulating && compType === "switch") {
-                          document.body.style.cursor = 'pointer';
-                        }
+                        e.stopPropagation();
+                        document.body.style.cursor = "pointer";
                       }}
-                      onPointerOut={(e) => {
-                        if (isSimulating && compType === "switch") {
-                          document.body.style.cursor = 'auto';
-                        }
+                      onPointerOut={() => {
+                        document.body.style.cursor = "auto";
                       }}
                     >
                       <group scale={[s, s, s]}>{Component3D}</group>
+                      {showMeasurements && (measureScope === "all" || isSelected) && (
+                        <DimensionCaliper3D
+                          widthScene={phys.sceneW}
+                          depthScene={phys.sceneD}
+                          heightScene={phys.sceneH}
+                          lengthMm={phys.lengthMm}
+                          widthMm={phys.widthMm}
+                          heightMm={phys.heightMm}
+                          selected={isSelected}
+                          showAllDetails={isSelected}
+                        />
+                      )}
                       {isActive && compType === "led" && (
                         <pointLight
                           color={
@@ -785,6 +1289,15 @@ export function CanvasViewer3D() {
                 }
                 return null;
               })}
+              {showMeasurements && (
+                <ScaleReferenceBar3D
+                  position={[
+                    schematicShape.center.x,
+                    -1.85,
+                    schematicShape.center.y + Math.min(260, schematicShape.height * 0.25),
+                  ]}
+                />
+              )}
             </group>
           )}
           {/* --- PCB BOARD AREA --- */}
@@ -811,15 +1324,24 @@ export function CanvasViewer3D() {
                 })()}
                 
                 {boardGeom ? (
-
                   <mesh
                     geometry={boardGeom}
                     rotation={[Math.PI / 2, 0, 0]}
                     position={[0, 0, 0]}
                     receiveShadow
                     castShadow
+                    onClick={(e) => {
+                      if (e.delta > 6) return;
+                      e.stopPropagation();
+                      handleInspectBoard3D();
+                    }}
+                    onPointerOver={() => {
+                      document.body.style.cursor = "pointer";
+                    }}
+                    onPointerOut={() => {
+                      document.body.style.cursor = "auto";
+                    }}
                   >
-                    
                     <meshPhysicalMaterial 
                       color={
                         (boardEl?.boardColor || "green") === "green" ? "#0f4225" :
@@ -834,14 +1356,27 @@ export function CanvasViewer3D() {
                       clearcoat={0.8} 
                       clearcoatRoughness={0.2} 
                     />
-
                   </mesh>
                 ) : (
-                  <mesh receiveShadow castShadow position={[0, -0.8, 0]}>
+                  <mesh
+                    receiveShadow
+                    castShadow
+                    position={[0, -0.8, 0]}
+                    onClick={(e) => {
+                      if (e.delta > 6) return;
+                      e.stopPropagation();
+                      handleInspectBoard3D();
+                    }}
+                    onPointerOver={() => {
+                      document.body.style.cursor = "pointer";
+                    }}
+                    onPointerOut={() => {
+                      document.body.style.cursor = "auto";
+                    }}
+                  >
                     <boxGeometry
                       args={[boardShape.width, 1.6, boardShape.height]}
                     />
-                    
                     <meshPhysicalMaterial 
                       color={
                         (boardEl?.boardColor || "green") === "green" ? "#0f4225" :
@@ -856,8 +1391,15 @@ export function CanvasViewer3D() {
                       clearcoat={0.8} 
                       clearcoatRoughness={0.2} 
                     />
-
                   </mesh>
+                )}
+
+                {showMeasurements && (
+                  <PcbBoardCalipers3D
+                    width={boardShape.width}
+                    height={boardShape.height}
+                    selected={Boolean(boardEl && selectedIds.includes(boardEl.id))}
+                  />
                 )}
               </group>
 
@@ -961,6 +1503,12 @@ export function CanvasViewer3D() {
 
                   const compType = el.componentType;
 
+                  const isPcbSwitch =
+                    (compType as string) === "switch" ||
+                    (compType as string) === "pushbutton" ||
+                    schType === "switch" ||
+                    schType === "pushbutton";
+
                   return (
                     <PcbPcbComponentItem
                       key={el.id}
@@ -973,9 +1521,27 @@ export function CanvasViewer3D() {
                       schValue={schValue}
                       isActive={isActive}
                       isBroken={isBroken}
+                      isClosed={Boolean(schNode ? (schNode as any).customProps?.closed : (el as any).customProps?.closed)}
+                      isSelected={selectedIds.includes(el.id)}
+                      showMeasurement={
+                        showMeasurements &&
+                        compType !== "pad" &&
+                        compType !== "via" &&
+                        compType !== "fiducial" &&
+                        compType !== "copper_pour" &&
+                        compType !== "silkscreen_text" &&
+                        (measureScope === "all" || selectedIds.includes(el.id))
+                      }
                       el={el}
                       showPcbComponents={showPcbComponents}
                       reading={schNode ? (isSimulating ? circuitState.readings[schNode.id] : "") : ""}
+                      onTap={() => {
+                        if (isPcbSwitch && schNode) {
+                          handleToggleInteractiveSwitch(schNode.id, el.id);
+                        } else {
+                          handleInspectElement3D(el.id);
+                        }
+                      }}
                     />
                   );
                 }
@@ -1043,7 +1609,14 @@ export function PcbPcbComponentItem({
   schValue,
   isActive,
   isBroken,
-  el, showPcbComponents, reading}: any) {
+  isClosed,
+  isSelected,
+  showMeasurement,
+  el,
+  showPcbComponents,
+  reading,
+  onTap,
+}: any) {
   const groupRef = React.useRef<any>(null);
   useFrame(({ clock }) => {
     if (!groupRef.current) return;
@@ -1196,6 +1769,7 @@ export function PcbPcbComponentItem({
         type={compType === "smd" && schType === "led" ? "smd_led" : compType}
         isActive={isActive}
         isBroken={isBroken}
+        isClosed={isClosed}
         value={(el as any).value || schValue}
         customProps={(el as any).customProps}
         showBody={showPcbComponents}
@@ -1210,6 +1784,7 @@ export function PcbPcbComponentItem({
   // Generic Pads for PCB components
   const pins = getPcbComponentPins({ componentType: compType, name: el.name, customProps: (el as any).customProps });
   const isSMD = ["smd", "sot23", "sop", "soic", "cr2032", "gps_pcb", "accelerometer_pcb", "gas_sensor_pcb", "ldr_smd", "ntc_smd", "qfp", "bga"].includes(compType);
+  const phys = getComponentPhysicalDimensions(compType, w || 20, d || 20);
   
   return (
     <group
@@ -1217,7 +1792,32 @@ export function PcbPcbComponentItem({
       position={[cx, absoluteY, cz]}
       rotation={[0, -rot, 0]}
       scale={[1, layer === "bottom" ? -1 : 1, 1]}
+      onClick={(e) => {
+        if (e.delta > 6) return;
+        e.stopPropagation();
+        if (onTap) onTap();
+      }}
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        document.body.style.cursor = "pointer";
+      }}
+      onPointerOut={() => {
+        document.body.style.cursor = "auto";
+      }}
     >
+      {showMeasurement && (
+        <DimensionCaliper3D
+          widthScene={Math.max(w || 0, phys.sceneW)}
+          depthScene={Math.max(d || 0, phys.sceneD)}
+          heightScene={phys.sceneH}
+          lengthMm={phys.lengthMm}
+          widthMm={phys.widthMm}
+          heightMm={phys.heightMm}
+          selected={Boolean(isSelected)}
+          showAllDetails={Boolean(isSelected)}
+          baseY={0.35}
+        />
+      )}
       {/* Precision solder pads / through-holes aligned exactly to component terminals */}
       {compType !== "pad" && compType !== "via" && compType !== "copper_pour" && compType !== "mounting_hole" && pins.map((p: any, i: number) => {
          const px = p.x;

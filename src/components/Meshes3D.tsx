@@ -3348,6 +3348,7 @@ case "transistor":
             </mesh>
           </group>
         );
+      case "pushbutton":
       case "switch":
         return (
           <group position={[0, 3, 0]}>

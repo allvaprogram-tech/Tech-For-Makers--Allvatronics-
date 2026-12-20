@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { getProjects, deleteProject, ProjectData } from "../services/projects";
-import { auth } from "../firebase";
+import { auth, isGoogleCloudReady, signInWithGoogle } from "../firebase";
 import { onAuthStateChanged } from "firebase/auth";
-import { useEditor } from "../store";
-import { Trash2, Edit, Layers, Plus } from "lucide-react";
+import { useEditor, DEFAULT_BLOCKS, DEFAULT_CODE } from "../store";
+import { Trash2, Edit, Layers, Plus, CheckCircle2, Cloud } from "lucide-react";
 
 export function ProjectManager({
   onLaunchEditor,
@@ -13,33 +13,35 @@ export function ProjectManager({
   const [projects, setProjects] = useState<ProjectData[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const { setElements, setPcbElements, setCurrentProjectId, userMode, setUserMode, setActiveTutorialId, setIsAIChatOpen } = useEditor();
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+
+  const {
+    setElements,
+    setPcbElements,
+    setCurrentProjectId,
+    setCurrentProjectName,
+    setCode,
+    setBlocks,
+    setZoom,
+    setPan,
+    userMode,
+    setUserMode,
+    setActiveTutorialId,
+    setIsAIChatOpen,
+    showToast,
+  } = useEditor();
 
   const fetchProjects = async () => {
-    if (!auth.currentUser) {
-      setLoading(false);
-      return;
-    }
     try {
-      const data = await getProjects(auth.currentUser.uid);
+      const uid = auth?.currentUser?.uid || "guest_user";
+      const data = await getProjects(uid);
       setProjects(data);
+      setErrorMsg(null);
     } catch (error: any) {
-      console.warn("Could not fetch projects from cloud, loading cached projects:", error);
-      try {
-        const lsData = localStorage.getItem("allvatronics_projects");
-        const cached = lsData && lsData !== "undefined" ? JSON.parse(lsData) : [];
-        if (cached && cached.length > 0) {
-          setProjects(cached.map((p: any) => ({
-            ...p,
-            updateAt: { toDate: () => new Date(p.updateAt?.toDate ? new Date() : p.updateAt || p.updatedAt || new Date()) }
-          })));
-          setErrorMsg(null);
-        } else {
-          setErrorMsg("Não foi possível sincronizar projetos da nuvem no momento. Use 'Novo Projeto' para começar.");
-        }
-      } catch (e) {
-        setErrorMsg("Não foi possível carregar os projetos no momento.");
-      }
+      console.warn("Could not fetch projects from cloud:", error);
+      setErrorMsg("Não foi possível carregar os projetos da nuvem no momento.");
     } finally {
       setLoading(false);
     }
@@ -50,34 +52,20 @@ export function ProjectManager({
     let isMounted = true;
 
     try {
-      if (auth && (auth as any).onAuthStateChanged) {
+      if (auth && !auth.isDummy) {
         unsub = onAuthStateChanged(auth, async (user) => {
           if (!isMounted) return;
-          if (user) {
-            try {
-              const data = await getProjects(user.uid);
-              if (isMounted) {
-                setProjects(data);
-                setErrorMsg(null);
-              }
-            } catch (err) {
-              console.warn("Could not fetch projects for user:", err);
-            } finally {
-              if (isMounted) setLoading(false);
-            }
-          } else {
-            // Guest or not signed in
+          setCurrentUserEmail(user && !user.isAnonymous ? user.email : null);
+          try {
+            const data = await getProjects(user ? user.uid : "guest_user");
             if (isMounted) {
-              try {
-                const lsData = localStorage.getItem("allvatronics_projects");
-                const cached = lsData && lsData !== "undefined" ? JSON.parse(lsData) : [];
-                setProjects(cached.map((p: any) => ({
-                  ...p,
-                  updateAt: { toDate: () => new Date(p.updateAt?.toDate ? new Date() : p.updateAt || p.updatedAt || new Date()) }
-                })));
-              } catch (e) {}
-              setLoading(false);
+              setProjects(data);
+              setErrorMsg(null);
             }
+          } catch (err) {
+            console.warn("Could not fetch projects for user:", err);
+          } finally {
+            if (isMounted) setLoading(false);
           }
         });
       } else {
@@ -93,34 +81,127 @@ export function ProjectManager({
     };
   }, []);
 
+  const handleGoogleConnect = async () => {
+    setSigningIn(true);
+    try {
+      const user = await signInWithGoogle();
+      if (user) {
+        setCurrentUserEmail(user.email || null);
+        const data = await getProjects(user.uid);
+        setProjects(data);
+        showToast(`Sessão Google iniciada (${user.email})!`, "success");
+      }
+    } catch (err: any) {
+      const msg =
+        err?.code === "auth/popup-closed-by-user"
+          ? "Janela Google fechada antes de concluir."
+          : err?.message || "Não foi possível entrar com o Google.";
+      showToast(msg, "error");
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
   const handleOpenProject = (project: ProjectData) => {
     try {
-      setElements(project.elements && project.elements !== "undefined" ? JSON.parse(project.elements) : []);
-      setPcbElements(project.pcbElements && project.pcbElements !== "undefined" ? JSON.parse(project.pcbElements) : []);
+      setElements(
+        project.elements && project.elements !== "undefined"
+          ? JSON.parse(project.elements)
+          : [],
+      );
+      setPcbElements(
+        project.pcbElements && project.pcbElements !== "undefined"
+          ? JSON.parse(project.pcbElements)
+          : [],
+      );
+      setCode(project.code || DEFAULT_CODE);
+      if (project.blocks) {
+        try {
+          setBlocks(JSON.parse(project.blocks));
+        } catch {
+          setBlocks(DEFAULT_BLOCKS);
+        }
+      } else {
+        setBlocks(DEFAULT_BLOCKS);
+      }
       setCurrentProjectId(project.id!);
+      setCurrentProjectName(project.name || "Meu Projeto");
+      setActiveTutorialId(null);
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
       onLaunchEditor();
     } catch (e) {
       console.error("Failed to parse project data", e);
-      alert("Erro ao carregar o projeto: Dados corrompidos.");
+      showToast("Erro ao carregar o projeto: dados corrompidos.", "error");
     }
   };
 
   const handleDeleteProject = async (id: string) => {
-    if (confirm("Tem certeza que deseja deletar este projeto?")) {
-      try {
-        await deleteProject(id);
-        setProjects((p) => p.filter((x) => x.id !== id));
-      } catch (e) {
-        console.warn("Could not delete project:", e);
-        setErrorMsg("Erro ao excluir projeto: " + (e as Error).message);
-      }
+    try {
+      await deleteProject(id);
+      setProjects((p) => p.filter((x) => x.id !== id));
+      setConfirmDeleteId(null);
+      showToast("Projeto excluído.", "info");
+    } catch (e) {
+      console.warn("Could not delete project:", e);
+      setErrorMsg("Erro ao excluir projeto: " + (e as Error).message);
     }
   };
 
   const handleNewProject = () => {
     setElements([]);
     setPcbElements([]);
+    setCode(DEFAULT_CODE);
+    setBlocks(DEFAULT_BLOCKS);
     setCurrentProjectId(null);
+    setCurrentProjectName("");
+    setActiveTutorialId(null);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    onLaunchEditor();
+  };
+
+  const openExampleProject = (type: "blink" | "motor" | "simple") => {
+    setActiveTutorialId(type);
+    setIsAIChatOpen(true);
+    setCurrentProjectId(null);
+    if (type === "blink") {
+      setCurrentProjectName("Exemplo: Pisca LED");
+      setElements([
+        { id: "1", type: "component", x: 200, y: 200, rotation: 0, componentType: "arduino_uno", name: "Arduino" },
+        { id: "2", type: "component", x: 500, y: 200, rotation: 0, componentType: "led", name: "LED 1" },
+      ]);
+      setPcbElements([
+        { id: "1", type: "pcb_component", x: 300, y: 200, rotation: 0, componentType: "pinheader", name: "Arduino" },
+      ]);
+      setBlocks(DEFAULT_BLOCKS);
+      setCode(DEFAULT_CODE);
+    } else if (type === "motor") {
+      setCurrentProjectName("Exemplo: Controle de Motor DC");
+      setElements([
+        { id: "1", type: "component", x: 200, y: 200, rotation: 0, componentType: "battery", name: "B1", value: "9V" },
+        { id: "2", type: "component", x: 400, y: 200, rotation: 0, componentType: "switch", name: "SW1" },
+        { id: "3", type: "component", x: 600, y: 200, rotation: 0, componentType: "motor", name: "M1" },
+        { id: "4", type: "component", x: 400, y: 350, rotation: 0, componentType: "transistor", name: "Q1" },
+      ]);
+      setPcbElements([
+        { id: "1", type: "pcb_component", x: 200, y: 200, rotation: 0, componentType: "pinheader", name: "BATT" },
+      ]);
+    } else {
+      setCurrentProjectName("Exemplo: Circuito Simples");
+      setElements([
+        { id: "1", type: "component", x: 200, y: 200, rotation: 0, componentType: "battery", name: "B1", value: "3V" },
+        { id: "2", type: "component", x: 400, y: 200, rotation: 0, componentType: "resistor", name: "R1" },
+        { id: "3", type: "component", x: 550, y: 200, rotation: 0, componentType: "led", name: "LED 1" },
+      ]);
+      setPcbElements([
+        { id: "1", type: "pcb_component", x: 200, y: 200, rotation: 0, componentType: "cr2032", name: "BATT" },
+        { id: "2", type: "pcb_component", x: 300, y: 200, rotation: 0, componentType: "pad", name: "R1" },
+      ]);
+    }
+    // Ampliação padrão de 80% exclusivamente para os projetos de exemplo (Esquemático e PCB 2D)
+    setZoom(0.8);
+    setPan({ x: 0, y: 0 });
     onLaunchEditor();
   };
 
@@ -128,8 +209,39 @@ export function ProjectManager({
     return <div className="text-gray-400">Carregando projetos...</div>;
   }
 
+  const cloudReady = isGoogleCloudReady();
+
   return (
     <div className="max-w-4xl mx-auto">
+      {/* Cloud Sync / Google Account Banner */}
+      <div className="bg-[#16161a] border border-[#2d2d33] rounded-xl p-4 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
+        {cloudReady && currentUserEmail ? (
+          <div className="flex items-center gap-2.5 text-xs text-emerald-400">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>
+              Sincronização na nuvem ativa com Google:{" "}
+              <strong className="text-white">{currentUserEmail}</strong>
+            </span>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-2.5 text-xs text-amber-300">
+              <Cloud className="w-4 h-4 shrink-0" />
+              <span>
+                Inicie sessão com o Google para guardar os seus projetos na nuvem em qualquer dispositivo.
+              </span>
+            </div>
+            <button
+              onClick={handleGoogleConnect}
+              disabled={signingIn}
+              className="bg-white hover:bg-gray-100 text-gray-900 font-semibold px-3.5 py-2 rounded-lg text-xs flex items-center justify-center gap-2 shrink-0 shadow transition disabled:opacity-50"
+            >
+              {signingIn ? "Conectando..." : "Entrar com Google"}
+            </button>
+          </>
+        )}
+      </div>
+
       <div className="bg-[#16161a] border border-[#2d2d33] rounded-xl p-6 mb-8 flex flex-col md:flex-row items-center justify-between shadow-xl">
         <div className="mb-4 md:mb-0">
           <h2 className="text-xl font-bold text-white mb-1">Como quer utilizar a AllvaTronics?</h2>
@@ -214,7 +326,7 @@ export function ProjectManager({
                     {(() => {
                       try {
                         if (p.parts) return p.parts.length;
-                        return (p.elements && p.elements !== "undefined") ? JSON.parse(p.elements).length : 0;
+                        return p.elements && p.elements !== "undefined" ? JSON.parse(p.elements).length : 0;
                       } catch {
                         return 0;
                       }
@@ -225,7 +337,7 @@ export function ProjectManager({
                     {(() => {
                       try {
                         if (p.wiringConnections) return p.wiringConnections.length;
-                        return (p.pcbElements && p.pcbElements !== "undefined") ? JSON.parse(p.pcbElements).length : 0;
+                        return p.pcbElements && p.pcbElements !== "undefined" ? JSON.parse(p.pcbElements).length : 0;
                       } catch {
                         return 0;
                       }
@@ -241,20 +353,37 @@ export function ProjectManager({
                 >
                   <Edit className="w-3 h-3 mr-1" /> Abrir no Editor
                 </button>
-                <button
-                  onClick={() => handleDeleteProject(p.id!)}
-                  className="text-gray-600 hover:text-red-500 transition opacity-0 group-hover:opacity-100 p-1"
-                  title="Deletar Projeto"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {confirmDeleteId === p.id ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => handleDeleteProject(p.id!)}
+                      className="text-[10px] bg-red-600 hover:bg-red-500 text-white px-2 py-0.5 rounded font-semibold"
+                    >
+                      Excluir
+                    </button>
+                    <button
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="text-[10px] text-gray-400 hover:text-white px-1"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => setConfirmDeleteId(p.id!)}
+                    className="text-gray-500 hover:text-red-500 transition p-1"
+                    title="Deletar Projeto"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </div>
           ))}
         </div>
       )}
 
-      {userMode === 'beginner' && (
+      {userMode === "beginner" && (
         <div className="mt-12">
           <div className="flex items-center justify-between mb-6">
             <div>
@@ -264,71 +393,51 @@ export function ProjectManager({
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pb-4">
             <div className="bg-[#16161a] border border-[#2d2d33] rounded-lg p-4 hover:border-teal-500/50 transition duration-300 shadow-xl flex flex-col h-full group">
-               <div className="flex-1">
-                 <h3 className="text-md font-bold text-white mb-1">Pisca LED (Blink)</h3>
-                 <p className="text-[10px] text-gray-500 mb-4">Exemplo Básico</p>
-                 <p className="text-xs text-gray-400 mb-4">Um projeto simples com Arduino e um LED para aprender o fluxo básico.</p>
-               </div>
-               <div className="flex items-center justify-between pt-3 border-t border-[#2d2d33]">
-                 <button
-                   onClick={() => {
-                     setActiveTutorialId('blink');
-                     setIsAIChatOpen(true);
-                     setElements([{ id: '1', type: 'component', x: 200, y: 200, rotation: 0, componentType: 'arduino_uno', name: 'Arduino' }, { id: '2', type: 'component', x: 500, y: 200, rotation: 0, componentType: 'led', name: 'LED 1' }]);
-                     setPcbElements([{ id: '1', type: 'pcb_component', x: 300, y: 200, rotation: 0, componentType: 'pinheader', name: 'Arduino' }]);
-                     setCurrentProjectId(null);
-                     onLaunchEditor();
-                   }}
-                   className="text-teal-400 hover:text-teal-300 text-xs font-medium flex items-center transition"
-                 >
-                   <Edit className="w-3 h-3 mr-1" /> Estudar Exemplo
-                 </button>
-               </div>
+              <div className="flex-1">
+                <h3 className="text-md font-bold text-white mb-1">Pisca LED (Blink)</h3>
+                <p className="text-[10px] text-gray-500 mb-4">Exemplo Básico</p>
+                <p className="text-xs text-gray-400 mb-4">Um projeto simples com Arduino e um LED para aprender o fluxo básico.</p>
+              </div>
+              <div className="flex items-center justify-between pt-3 border-t border-[#2d2d33]">
+                <button
+                  onClick={() => openExampleProject("blink")}
+                  className="text-teal-400 hover:text-teal-300 text-xs font-medium flex items-center transition"
+                >
+                  <Edit className="w-3 h-3 mr-1" /> Estudar Exemplo
+                </button>
+              </div>
             </div>
-             <div className="bg-[#16161a] border border-[#2d2d33] rounded-lg p-4 hover:border-blue-500/50 transition duration-300 shadow-xl flex flex-col h-full group">
-               <div className="flex-1">
-                 <h3 className="text-md font-bold text-white mb-1">Controle de Motor DC</h3>
-                 <p className="text-[10px] text-gray-500 mb-4">Exemplo Intermediário</p>
-                 <p className="text-xs text-gray-400 mb-4">Usa um Transistor e um Switch para controlar um Motor de alta potência.</p>
-               </div>
-               <div className="flex items-center justify-between pt-3 border-t border-[#2d2d33]">
-                 <button
-                   onClick={() => {
-                     setActiveTutorialId('motor');
-                     setIsAIChatOpen(true);
-                     setElements([{ id: '1', type: 'component', x: 200, y: 200, rotation: 0, componentType: 'battery', name: 'B1', value: '9V' }, { id: '2', type: 'component', x: 400, y: 200, rotation: 0, componentType: 'switch', name: 'SW1' }, { id: '3', type: 'component', x: 600, y: 200, rotation: 0, componentType: 'motor', name: 'M1' }, { id: '4', type: 'component', x: 400, y: 350, rotation: 0, componentType: 'transistor', name: 'Q1' }]);
-                     setPcbElements([{ id: '1', type: 'pcb_component', x: 200, y: 200, rotation: 0, componentType: 'pinheader', name: 'BATT' }]);
-                     setCurrentProjectId(null);
-                     onLaunchEditor();
-                   }}
-                   className="text-blue-400 hover:text-blue-300 text-xs font-medium flex items-center transition"
-                 >
-                   <Edit className="w-3 h-3 mr-1" /> Estudar Exemplo
-                 </button>
-               </div>
+
+            <div className="bg-[#16161a] border border-[#2d2d33] rounded-lg p-4 hover:border-blue-500/50 transition duration-300 shadow-xl flex flex-col h-full group">
+              <div className="flex-1">
+                <h3 className="text-md font-bold text-white mb-1">Controle de Motor DC</h3>
+                <p className="text-[10px] text-gray-500 mb-4">Exemplo Intermediário</p>
+                <p className="text-xs text-gray-400 mb-4">Usa um Transistor e um Switch para controlar um Motor de alta potência.</p>
+              </div>
+              <div className="flex items-center justify-between pt-3 border-t border-[#2d2d33]">
+                <button
+                  onClick={() => openExampleProject("motor")}
+                  className="text-blue-400 hover:text-blue-300 text-xs font-medium flex items-center transition"
+                >
+                  <Edit className="w-3 h-3 mr-1" /> Estudar Exemplo
+                </button>
+              </div>
             </div>
-            
+
             <div className="bg-[#16161a] border border-[#2d2d33] rounded-lg p-4 hover:border-green-500/50 transition duration-300 shadow-xl flex flex-col h-full group">
-               <div className="flex-1">
-                 <h3 className="text-md font-bold text-white mb-1">Circuito Simples</h3>
-                 <p className="text-[10px] text-gray-500 mb-4">Exemplo Básico</p>
-                 <p className="text-xs text-gray-400 mb-4">O ponto de partida da eletrónica: Bateria, Resistor e LED.</p>
-               </div>
-               <div className="flex items-center justify-between pt-3 border-t border-[#2d2d33]">
-                 <button
-                   onClick={() => {
-                     setActiveTutorialId('simple');
-                     setIsAIChatOpen(true);
-                     setElements([{ id: '1', type: 'component', x: 200, y: 200, rotation: 0, componentType: 'battery', name: 'B1', value: '3V' }, { id: '2', type: 'component', x: 400, y: 200, rotation: 0, componentType: 'resistor', name: 'R1' }, { id: '3', type: 'component', x: 550, y: 200, rotation: 0, componentType: 'led', name: 'LED 1' }]);
-                     setPcbElements([{ id: '1', type: 'pcb_component', x: 200, y: 200, rotation: 0, componentType: 'cr2032', name: 'BATT' }, { id: '2', type: 'pcb_component', x: 300, y: 200, rotation: 0, componentType: 'pad', name: 'R1' }]);
-                     setCurrentProjectId(null);
-                     onLaunchEditor();
-                   }}
-                   className="text-green-400 hover:text-green-300 text-xs font-medium flex items-center transition"
-                 >
-                   <Edit className="w-3 h-3 mr-1" /> Estudar Exemplo
-                 </button>
-               </div>
+              <div className="flex-1">
+                <h3 className="text-md font-bold text-white mb-1">Circuito Simples</h3>
+                <p className="text-[10px] text-gray-500 mb-4">Exemplo Básico</p>
+                <p className="text-xs text-gray-400 mb-4">O ponto de partida da eletrónica: Bateria, Resistor e LED.</p>
+              </div>
+              <div className="flex items-center justify-between pt-3 border-t border-[#2d2d33]">
+                <button
+                  onClick={() => openExampleProject("simple")}
+                  className="text-green-400 hover:text-green-300 text-xs font-medium flex items-center transition"
+                >
+                  <Edit className="w-3 h-3 mr-1" /> Estudar Exemplo
+                </button>
+              </div>
             </div>
           </div>
         </div>

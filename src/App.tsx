@@ -13,7 +13,10 @@ import { FootprintEditor } from './components/FootprintEditor';
 import { AIAssistantChat } from './components/AIAssistantChat';
 import { auth } from './firebase';
 import { onAuthStateChanged } from 'firebase/auth';
-import { BoxSelect } from 'lucide-react';
+import { stepMcuSimulation, stopAllMcus } from './lib/mcuRunner';
+import { simulateDC } from './lib/simulator';
+import { pinMap } from './lib/pinmap';
+import { BoxSelect, CheckCircle2, AlertCircle, Info } from 'lucide-react';
 
 function EditorLayout() {
   const [showSidebar, setShowSidebar] = useState(false);
@@ -21,66 +24,168 @@ function EditorLayout() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [inEditor, setInEditor] = useState(false);
   const [showFootprintEditor, setShowFootprintEditor] = useState(false);
-  
-  const { is3DView, setIs3DView, isCodePanelOpen, setIsCodePanelOpen, code, setCode, elements, pcbElements, userMode, isBlockMode, setIsBlockMode, hasSeenTutorial, setHasSeenTutorial, mode, setMode, isAIChatOpen, setIsAIChatOpen, addCustomComponent } = useEditor();
+
+  const {
+    is3DView,
+    setIs3DView,
+    isCodePanelOpen,
+    setIsCodePanelOpen,
+    code,
+    setCode,
+    elements,
+    pcbElements,
+    userMode,
+    isBlockMode,
+    setIsBlockMode,
+    hasSeenTutorial,
+    setHasSeenTutorial,
+    mode,
+    setMode,
+    isAIChatOpen,
+    setIsAIChatOpen,
+    addCustomComponent,
+    toast,
+    addSerialLog,
+    isSimulating,
+  } = useEditor();
 
   (window as any)._globalAppCode = code;
-  const hasMCU = [...elements, ...pcbElements].some((e) => e.type === 'component' && ['arduino_uno', 'esp32', 'esp32_cam', 'raspberry_pi'].includes((e as any).componentType));
+  const hasMCU = [...elements, ...pcbElements].some(
+    (e) =>
+      e.type === 'component' &&
+      ['arduino_uno', 'esp32', 'esp32s3', 'esp32_cam', 'esp8266', 'attiny85', 'stm32_bluepill', 'raspberry_pi'].includes(
+        (e as any).componentType,
+      ),
+  );
 
   const currentTab = isCodePanelOpen ? 'code' : is3DView ? '3d' : mode;
 
   useEffect(() => {
     const handleOpenFootprint = () => setShowFootprintEditor(true);
-    window.addEventListener("open-footprint-editor", handleOpenFootprint);
-    return () => window.removeEventListener("open-footprint-editor", handleOpenFootprint);
-  }, []);
-  
+    const handleOpenProperties = () => setShowProperties(true);
+    const handleCloseProperties = () => setShowProperties(false);
+    const handleSerial = (ev: Event) => {
+      const detail = (ev as CustomEvent).detail;
+      if (detail !== undefined) addSerialLog(String(detail));
+    };
+    window.addEventListener('open-footprint-editor', handleOpenFootprint);
+    window.addEventListener('open-properties-panel', handleOpenProperties);
+    window.addEventListener('close-properties-panel', handleCloseProperties);
+    window.addEventListener('mcu-serial', handleSerial);
+    return () => {
+      window.removeEventListener('open-footprint-editor', handleOpenFootprint);
+      window.removeEventListener('open-properties-panel', handleOpenProperties);
+      window.removeEventListener('close-properties-panel', handleCloseProperties);
+      window.removeEventListener('mcu-serial', handleSerial);
+    };
+  }, [addSerialLog]);
+
+  useEffect(() => {
+    if (!isSimulating) {
+      stopAllMcus();
+      return;
+    }
+    if (currentTab !== 'code' || (!is3DView && mode === 'schematic')) {
+      return;
+    }
+    const start = performance.now();
+    const timer = window.setInterval(() => {
+      const elapsed = (performance.now() - start) / 1000;
+      stepMcuSimulation(elements, true, code);
+      try {
+        simulateDC(elements, pinMap, elapsed);
+      } catch (err) {
+        console.warn('Code tab sim step warning:', err);
+      }
+    }, 60);
+    return () => window.clearInterval(timer);
+  }, [currentTab, isSimulating, is3DView, mode, elements, code]);
+
   useEffect(() => {
     let unsubscribe = () => {};
     try {
       if (auth && auth.isDummy) {
-          // Dummy auth
-          unsubscribe = (auth as any).onAuthStateChanged((user: any) => {
-            if (!(window as any).guestAuthBypass) {
-              setIsAuthenticated(!!user);
-            }
-          });
+        unsubscribe = (auth as any).onAuthStateChanged((user: any) => {
+          if (user) {
+            (window as any).guestAuthBypass = false;
+            setIsAuthenticated(true);
+          } else if (!(window as any).guestAuthBypass) {
+            setIsAuthenticated(false);
+          }
+        });
       } else {
         unsubscribe = onAuthStateChanged(auth, (user) => {
-          if (!(window as any).guestAuthBypass) {
-            setIsAuthenticated(!!user);
+          if (user) {
+            (window as any).guestAuthBypass = false;
+            setIsAuthenticated(true);
+          } else if (!(window as any).guestAuthBypass) {
+            setIsAuthenticated(false);
           }
         });
       }
     } catch (e) {
-       console.warn("Auth state error", e);
-       setIsAuthenticated(false);
+      console.warn('Auth state error', e);
+      setIsAuthenticated(false);
     }
     return () => unsubscribe();
   }, []);
 
+  const toastBanner = toast ? (
+    <div
+      className={`fixed top-16 right-4 z-[999] px-4 py-2.5 rounded-xl border shadow-2xl flex items-center gap-2 text-xs font-medium backdrop-blur-md transition-all ${
+        toast.type === 'success'
+          ? 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200'
+          : toast.type === 'error'
+            ? 'bg-red-950/90 border-red-500/50 text-red-200'
+            : 'bg-slate-900/95 border-teal-500/40 text-teal-100'
+      }`}
+    >
+      {toast.type === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
+      {toast.type === 'error' && <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />}
+      {toast.type === 'info' && <Info className="w-4 h-4 text-teal-400 shrink-0" />}
+      <span>{toast.message}</span>
+    </div>
+  ) : null;
+
   if (isAuthenticated === null) {
-    return <div className="fixed inset-0 bg-[#0f0f13] flex items-center justify-center p-4">
-      <div className="w-10 h-10 border-4 border-teal-500 border-t-transparent rounded-full animate-spin"></div>
-    </div>;
+    return (
+      <div className="fixed inset-0 bg-[#0f0f13] flex items-center justify-center p-4">
+        <div className="w-10 h-10 border-4 border-teal-500 border-t-transparent rounded-full animate-spin"></div>
+      </div>
+    );
   }
 
   if (!isAuthenticated) {
-    return <WelcomeScreen onComplete={() => {
-      (window as any).guestAuthBypass = true;
-      setIsAuthenticated(true);
-    }} />;
+    return (
+      <>
+        {toastBanner}
+        <WelcomeScreen
+          onComplete={() => {
+            if (!auth?.currentUser) {
+              (window as any).guestAuthBypass = true;
+            }
+            setIsAuthenticated(true);
+          }}
+        />
+      </>
+    );
   }
 
   if (!inEditor) {
-    return <Dashboard onLaunchEditor={() => setInEditor(true)} />;
+    return (
+      <>
+        {toastBanner}
+        <Dashboard onLaunchEditor={() => setInEditor(true)} />
+      </>
+    );
   }
 
   return (
     <div className="flex flex-col h-[100dvh] bg-[#0f0f13] text-white font-sans overflow-hidden relative">
-      <Toolbar 
-        toggleLeft={() => setShowProperties(!showProperties)} 
-        toggleRight={() => setShowSidebar(!showSidebar)} 
+      {toastBanner}
+      <Toolbar
+        toggleLeft={() => setShowProperties(!showProperties)}
+        toggleRight={() => setShowSidebar(!showSidebar)}
         onExit={() => setInEditor(false)}
       />
       <div className="flex flex-1 overflow-hidden relative w-full h-full">
@@ -88,7 +193,7 @@ function EditorLayout() {
           <div className="absolute inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
             <div className="bg-[#16161a] border border-[#2d2d33] rounded-2xl p-6 max-w-[320px] w-full shadow-2xl relative overflow-hidden transform transition-all">
               <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-teal-500 to-blue-500"></div>
-              
+
               <div className="flex flex-col items-center text-center mb-4 mt-2">
                 <div className="w-12 h-12 bg-gradient-to-br from-teal-500/20 to-blue-500/20 rounded-full flex items-center justify-center mb-3 border border-teal-500/30">
                   <span className="text-2xl animate-bounce">👋</span>
@@ -112,7 +217,7 @@ function EditorLayout() {
                 </div>
               </div>
 
-              <button 
+              <button
                 onClick={() => setHasSeenTutorial(true)}
                 className="w-full bg-gradient-to-r from-teal-600 to-blue-600 hover:from-teal-500 hover:to-blue-500 text-white font-bold py-2.5 rounded-xl transition-all shadow-lg shadow-teal-500/20 text-xs transform hover:scale-[1.02]"
               >
@@ -122,11 +227,11 @@ function EditorLayout() {
           </div>
         )}
         {/* Mobile Overlays */}
-        <div 
+        <div
           className={`absolute inset-0 bg-black/60 backdrop-blur-sm z-20 transition-opacity duration-300 md:hidden ${showSidebar ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
           onClick={() => setShowSidebar(false)}
         />
-        <div 
+        <div
           className={`absolute inset-0 bg-black/60 backdrop-blur-sm z-20 transition-opacity duration-300 md:hidden ${showProperties ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
           onClick={() => setShowProperties(false)}
         />
@@ -142,10 +247,10 @@ function EditorLayout() {
             <AIAssistantChat onClose={() => setIsAIChatOpen(false)} />
           </div>
         )}
-        
+
         {/* Center Area Container */}
         <div className="flex-1 h-full relative overflow-hidden flex flex-col bg-[#0f0f13]">
-          
+
           {/* Editor Tabs */}
           <div className="flex bg-[#121215] border-b border-[#2d2d33] shrink-0 overflow-x-auto scrollbar-hide md:custom-scrollbar">
             <button
@@ -179,9 +284,13 @@ function EditorLayout() {
           <div className="flex-1 relative flex overflow-hidden">
             {/* Main 2D Canvas OR 3D Canvas */}
             <div className={`flex-1 relative flex flex-col min-w-0 ${currentTab === 'code' ? 'hidden' : ''}`}>
-               {is3DView ? <CanvasViewer3D /> : <CanvasEditor />}
-               <RealTimeOscilloscope />
+              {is3DView ? <CanvasViewer3D /> : <CanvasEditor />}
+              <RealTimeOscilloscope />
             </div>
+
+            {currentTab === 'code' && isSimulating && (
+              <div className="sr-only" aria-hidden="true" data-simulating="true" />
+            )}
 
             {/* Mobile AI Chat Container (Bottom Sheet) */}
             {isAIChatOpen && (
@@ -195,19 +304,17 @@ function EditorLayout() {
               <div className="flex-1 h-full bg-[#16161a] flex flex-col z-10 shrink-0">
                 <div className="h-10 border-b border-[#2d2d33] flex items-center justify-between px-4 shrink-0 bg-[#121215]">
                   <h3 className="text-sm font-semibold text-gray-300">
-                    {userMode === 'beginner' && isBlockMode ? 'Programação em Blocos' : 'C++ Microcontroller Code'}
+                    {isBlockMode ? 'Programação em Blocos' : 'Código C++ do Microcontrolador'}
                   </h3>
-                  {userMode === 'beginner' && (
-                    <button 
-                      onClick={() => setIsBlockMode(!isBlockMode)}
-                      className="text-xs px-2 py-1 bg-[#2d2d33] rounded hover:bg-[#3d3d45] text-gray-300"
-                    >
-                      {isBlockMode ? "Ver C++" : "Ver Blocos"}
-                    </button>
-                  )}
+                  <button
+                    onClick={() => setIsBlockMode(!isBlockMode)}
+                    className="text-xs px-2.5 py-1 bg-[#2d2d33] rounded hover:bg-[#3d3d45] text-gray-200 font-medium"
+                  >
+                    {isBlockMode ? 'Ver C++' : 'Ver Blocos'}
+                  </button>
                 </div>
-                <div className="flex-1 relative">
-                  {userMode === 'beginner' && isBlockMode ? (
+                <div className="flex-1 relative overflow-hidden">
+                  {isBlockMode ? (
                     <BlockEditor code={code} setCode={setCode} />
                   ) : (
                     <textarea
@@ -223,14 +330,14 @@ function EditorLayout() {
             )}
           </div>
         </div>
-        
+
         {/* Sidebar (Right) */}
         <div className={`absolute right-0 md:relative z-30 h-full transition-transform duration-300 md:translate-x-0 ${showSidebar ? 'translate-x-0' : 'translate-x-[100%]'}`}>
           <Sidebar />
         </div>
-        
+
         {showFootprintEditor && (
-          <FootprintEditor 
+          <FootprintEditor
             onClose={() => setShowFootprintEditor(false)}
             onSave={(footprint) => {
               addCustomComponent({
@@ -240,7 +347,7 @@ function EditorLayout() {
                 ...footprint
               });
               setShowFootprintEditor(false);
-            }} 
+            }}
           />
         )}
       </div>
@@ -255,4 +362,3 @@ export default function App() {
     </EditorProvider>
   );
 }
-

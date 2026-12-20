@@ -1,30 +1,23 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   Info,
   Star,
   FolderOpen,
   Maximize2,
   Minimize2,
-  Copy,
   Box,
   Ruler,
   List,
   Search,
-  Settings,
   Image as ImageIcon,
   Code,
   Play,
-  DollarSign,
   X,
   Layers,
-  Download,
-  Trash,
   Activity,
   Plus,
   Trash2,
   Cloud,
-  Upload,
-  Link,
   Move,
   RotateCw,
   Sparkles,
@@ -32,6 +25,13 @@ import {
   Undo2,
   Sun,
   Moon,
+  Trash,
+  Wrench,
+  Eye,
+  EyeOff,
+  Loader2,
+  ArrowRight,
+  Cable,
 } from "lucide-react";
 import * as THREE from "three";
 import { Canvas } from "@react-three/fiber";
@@ -41,11 +41,12 @@ import {
   Text,
   Edges,
   TransformControls,
-  Html,
+  Line,
   Environment,
   ContactShadows,
 } from "@react-three/drei";
-import { db, auth, isRemixed, handleFirestoreError, OperationType } from "../firebase";
+import { db, auth, isRemixed, isGoogleCloudReady, signInWithGoogle, handleFirestoreError, OperationType } from "../firebase";
+import { useEditor } from "../store";
 import { AIAssistantChat } from "./AIAssistantChat";
 import { InteractiveTour, ALLVACREATOR_TOUR_STEPS } from "./InteractiveTour";
 import {
@@ -56,6 +57,8 @@ import {
   collection,
   query,
   where,
+  limit,
+  serverTimestamp,
 } from "firebase/firestore";
 
 const CATALOG_PARTS = [
@@ -678,8 +681,8 @@ const CATALOG_PARTS = [
     subShapes: [
       { type: "box", args: [0.6, 1.0, 12], position: [0, 0, -6], color: "#18181b", metalness: 0.8, roughness: 0.2 },
       { type: "box", args: [0.8, 1.2, 1.0], position: [0, 0, 0.2], color: "#64748b", metalness: 0.95, roughness: 0.1 },
-      { type: "curved_hook", args: [2.5, 0.4, 16, 32, 1.9], position: [0, -1.0, -12], rotation: [0.65, 0, 0], color: "#09090b", roughness: 0.9 },
-      { type: "capsule", args: [0.35, 1.8, 4, 16], position: [0, -2.5, -14], rotation: [0.8, 0, 0], color: "#09090b", roughness: 0.9 },
+      { type: "curved_hook", args: [0.65, 3.2, 4.4], position: [0, 0, -12.0], rotation: [0, 0, 0], color: "#171717", roughness: 0.85 },
+      { type: "capsule", args: [0.34, 1.1, 4, 16], position: [0, -3.2, -16.2], rotation: [0.3, 0, 0], color: "#09090b", roughness: 0.9 },
     ],
     description: "Haste estrutural completa com dobradiça frontal, corpo em titânio e ponta anatômica curva de borracha macia.",
   },
@@ -905,8 +908,8 @@ const CATALOG_PARTS = [
       { type: "box", args: [0.8, 1.2, 12], position: [0, 0, -6], color: "#18181b", metalness: 0.8, roughness: 0.25 },
       { type: "box", args: [1.0, 1.4, 4.5], position: [0, 0, -5], color: "#0f172a", metalness: 0.5, roughness: 0.4 },
       { type: "box", args: [0.9, 1.3, 1.2], position: [0, 0, 0.3], color: "#64748b", metalness: 0.95, roughness: 0.1 },
-      { type: "curved_hook", args: [2.8, 0.45, 16, 32, 2.0], position: [0, -1.1, -12.2], rotation: [0.65, 0, 0], color: "#171717", roughness: 0.85 },
-      { type: "capsule", args: [0.4, 2.0, 4, 16], position: [0, -2.8, -14.4], rotation: [0.85, 0, 0], color: "#09090b", roughness: 0.9 },
+      { type: "curved_hook", args: [0.72, 3.4, 4.8], position: [0, 0, -12.0], rotation: [0, 0, 0], color: "#171717", roughness: 0.85 },
+      { type: "capsule", args: [0.38, 1.2, 4, 16], position: [0, -3.4, -16.6], rotation: [0.3, 0, 0], color: "#09090b", roughness: 0.9 },
     ],
     description: "Haste monolítica com dobradiça frontal em titânio, touchpad tátil integrado e curvatura anatômica contínua de suporte para orelhas.",
   },
@@ -1142,6 +1145,507 @@ const CATALOG_PARTS = [
 
 import { HighQualityMesh } from "./Meshes3D";
 
+function CurvedHookGeometry({ sx, sy, sz }: { sx: number; sy: number; sz: number }) {
+  const geometry = useMemo(() => {
+    const safeX = Math.max(0.15, Math.abs(sx) || 0.65);
+    const safeY = Math.max(0.4, Math.abs(sy) || 3.6);
+    const safeZ = Math.max(0.4, Math.abs(sz) || 5.2);
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, -0.02 * safeY, -0.28 * safeZ),
+      new THREE.Vector3(0, -0.26 * safeY, -0.64 * safeZ),
+      new THREE.Vector3(0, -0.72 * safeY, -0.88 * safeZ),
+      new THREE.Vector3(0, -1.0 * safeY, -0.96 * safeZ),
+    ]);
+    const radius = Math.max(0.08, safeX * 0.52);
+    return new THREE.TubeGeometry(curve, 36, radius, 16, false);
+  }, [sx, sy, sz]);
+
+  useEffect(() => {
+    return () => geometry.dispose();
+  }, [geometry]);
+
+  return <primitive object={geometry} attach="geometry" />;
+}
+
+function CurvedPanelGeometry({ sx, sy, sz }: { sx: number; sy: number; sz: number }) {
+  const geometry = useMemo(() => {
+    const w = Math.max(0.3, Math.abs(sx) || 10);
+    const h = Math.max(0.15, Math.abs(sy) || 1.2);
+    const d = Math.max(0.3, Math.abs(sz) || 8);
+    const nx = 16;
+    const nz = 16;
+    const thickness = Math.max(0.14, Math.min(h * 0.35, 0.45));
+
+    const positions: number[] = [];
+    const indices: number[] = [];
+
+    const evalY = (u: number, v: number) => {
+      const crown = (1 - 0.62 * u * u) * (1 - 0.25 * v * v);
+      return (crown - 0.45) * h;
+    };
+
+    const cols = nx + 1;
+    const rows = nz + 1;
+    const topStart = 0;
+    const botStart = cols * rows;
+
+    // Top surface vertices
+    for (let iz = 0; iz <= nz; iz++) {
+      const v = (iz / nz) * 2 - 1;
+      const z = v * (d / 2);
+      for (let ix = 0; ix <= nx; ix++) {
+        const u = (ix / nx) * 2 - 1;
+        const x = u * (w / 2);
+        positions.push(x, evalY(u, v) + thickness / 2, z);
+      }
+    }
+    // Bottom surface vertices
+    for (let iz = 0; iz <= nz; iz++) {
+      const v = (iz / nz) * 2 - 1;
+      const z = v * (d / 2);
+      for (let ix = 0; ix <= nx; ix++) {
+        const u = (ix / nx) * 2 - 1;
+        const x = u * (w / 2);
+        positions.push(x, evalY(u, v) - thickness / 2, z);
+      }
+    }
+
+    for (let iz = 0; iz < nz; iz++) {
+      for (let ix = 0; ix < nx; ix++) {
+        const a = topStart + iz * cols + ix;
+        const b = a + 1;
+        const c = a + cols;
+        const dIdx = c + 1;
+        indices.push(a, c, b, b, c, dIdx);
+
+        const ba = botStart + iz * cols + ix;
+        const bb = ba + 1;
+        const bc = ba + cols;
+        const bd = bc + 1;
+        indices.push(ba, bb, bc, bb, bd, bc);
+      }
+    }
+
+    // Perimeter skirts so edges look solid & machined
+    for (let ix = 0; ix < nx; ix++) {
+      // Front/back edges
+      const t0 = topStart + ix;
+      const t1 = t0 + 1;
+      const b0 = botStart + ix;
+      const b1 = b0 + 1;
+      indices.push(t0, t1, b0, t1, b1, b0);
+
+      const rt0 = topStart + nz * cols + ix;
+      const rt1 = rt0 + 1;
+      const rb0 = botStart + nz * cols + ix;
+      const rb1 = rb0 + 1;
+      indices.push(rt0, rb0, rt1, rt1, rb0, rb1);
+    }
+    for (let iz = 0; iz < nz; iz++) {
+      const lt0 = topStart + iz * cols;
+      const lt1 = lt0 + cols;
+      const lb0 = botStart + iz * cols;
+      const lb1 = lb0 + cols;
+      indices.push(lt0, lb0, lt1, lt1, lb0, lb1);
+
+      const rt0 = topStart + iz * cols + nx;
+      const rt1 = rt0 + cols;
+      const rb0 = botStart + iz * cols + nx;
+      const rb1 = rb0 + cols;
+      indices.push(rt0, rt1, rb0, rt1, rb1, rb0);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    return geo;
+  }, [sx, sy, sz]);
+
+  useEffect(() => {
+    return () => geometry.dispose();
+  }, [geometry]);
+
+  return <primitive object={geometry} attach="geometry" />;
+}
+
+function FenderArchGeometry({ sx, sy, sz }: { sx: number; sy: number; sz: number }) {
+  const geometry = useMemo(() => {
+    const spanX = Math.max(1.0, Math.abs(sx) || 7.8);
+    const heightY = Math.max(0.5, Math.abs(sy) || 2.8);
+    const depthZ = Math.max(0.3, Math.abs(sz) || 2.4);
+
+    const outerRx = spanX / 2;
+    const outerRy = heightY;
+    const wall = Math.min(outerRx * 0.24, outerRy * 0.32, 0.9);
+    const innerRx = Math.max(0.3, outerRx - wall);
+    const innerRy = Math.max(0.3, outerRy - wall);
+
+    const shape = new THREE.Shape();
+    const steps = 28;
+    for (let i = 0; i <= steps; i++) {
+      const theta = (i / steps) * Math.PI;
+      const x = Math.cos(theta) * outerRx;
+      const y = Math.sin(theta) * outerRy;
+      if (i === 0) shape.moveTo(x, y);
+      else shape.lineTo(x, y);
+    }
+    for (let i = steps; i >= 0; i--) {
+      const theta = (i / steps) * Math.PI;
+      const x = Math.cos(theta) * innerRx;
+      const y = Math.sin(theta) * innerRy;
+      shape.lineTo(x, y);
+    }
+    shape.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: depthZ,
+      bevelEnabled: true,
+      bevelThickness: Math.min(0.14, depthZ * 0.08),
+      bevelSize: Math.min(0.12, wall * 0.25),
+      bevelSegments: 2,
+      curveSegments: 28,
+    });
+    geo.translate(0, -heightY * 0.15, -depthZ / 2);
+    geo.computeVertexNormals();
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    return geo;
+  }, [sx, sy, sz]);
+
+  useEffect(() => {
+    return () => geometry.dispose();
+  }, [geometry]);
+
+  return <primitive object={geometry} attach="geometry" />;
+}
+
+function DimensionsOverlay3D({
+  parts,
+  selectedPart,
+  studioTheme,
+  visible,
+}: {
+  parts: any[];
+  selectedPart: any | null;
+  studioTheme: "dark" | "light";
+  visible: boolean;
+}) {
+  const bounds = useMemo(() => {
+    if (!visible || parts.length === 0) return null;
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+
+    parts.forEach((p) => {
+      const pos = p.transform?.position || [0, 0, 0];
+      const scl = p.transform?.scale || [1, 1, 1];
+      const rot = p.transform?.rotation || [0, 0, 0];
+      const box = new THREE.Box3(
+        new THREE.Vector3(-Math.abs(scl[0]) / 2, -Math.abs(scl[1]) / 2, -Math.abs(scl[2]) / 2),
+        new THREE.Vector3(Math.abs(scl[0]) / 2, Math.abs(scl[1]) / 2, Math.abs(scl[2]) / 2),
+      );
+      const euler = new THREE.Euler(rot[0] || 0, rot[1] || 0, rot[2] || 0);
+      const mat = new THREE.Matrix4().makeRotationFromEuler(euler);
+      mat.setPosition(pos[0] || 0, pos[1] || 0, pos[2] || 0);
+      box.applyMatrix4(mat);
+
+      minX = Math.min(minX, box.min.x);
+      minY = Math.min(minY, box.min.y);
+      minZ = Math.min(minZ, box.min.z);
+      maxX = Math.max(maxX, box.max.x);
+      maxY = Math.max(maxY, box.max.y);
+      maxZ = Math.max(maxZ, box.max.z);
+    });
+
+    if (!isFinite(minX)) return null;
+    const dx = Math.max(0.1, maxX - minX);
+    const dy = Math.max(0.1, maxY - minY);
+    const dz = Math.max(0.1, maxZ - minZ);
+    const span = Math.max(dx, dy, dz);
+    return { minX, minY, minZ, maxX, maxY, maxZ, dx, dy, dz, span };
+  }, [parts, visible]);
+
+  const selectedDisplayPart = useMemo(() => {
+    if (!visible || !selectedPart) return null;
+    return parts.find((p) => p.id === selectedPart.id) || selectedPart;
+  }, [parts, selectedPart, visible]);
+
+  if (!visible || !bounds) return null;
+
+  const { minX, minY, minZ, maxX, maxY, maxZ, dx, dy, dz, span } = bounds;
+  const pad = Math.max(1.8, span * 0.08);
+  const tick = Math.max(0.45, span * 0.025);
+  const fontSize = Math.max(0.65, Math.min(1.6, span * 0.036));
+  const lineColor = studioTheme === "light" ? "#0f766e" : "#2dd4bf";
+  const labelColor = studioTheme === "light" ? "#0f172a" : "#f8fafc";
+  const outlineColor = studioTheme === "light" ? "#ffffff" : "#09090b";
+
+  const zLine = maxZ + pad;
+  const xLine = maxX + pad;
+  const yFloor = minY;
+
+  return (
+    <group>
+      {/* Overall Width (X) */}
+      <Line points={[[minX, yFloor, zLine], [maxX, yFloor, zLine]]} color={lineColor} lineWidth={1.6} />
+      <Line points={[[minX, yFloor, zLine - tick], [minX, yFloor, zLine + tick]]} color={lineColor} lineWidth={1.6} />
+      <Line points={[[maxX, yFloor, zLine - tick], [maxX, yFloor, zLine + tick]]} color={lineColor} lineWidth={1.6} />
+      <Text
+        position={[(minX + maxX) / 2, yFloor + fontSize * 0.65, zLine + tick * 1.4]}
+        fontSize={fontSize}
+        color={labelColor}
+        outlineWidth={fontSize * 0.12}
+        outlineColor={outlineColor}
+        anchorX="center"
+        anchorY="middle"
+      >
+        {`L: ${dx.toFixed(1)} mm`}
+      </Text>
+
+      {/* Overall Height (Y) */}
+      <Line points={[[xLine, minY, maxZ], [xLine, maxY, maxZ]]} color={lineColor} lineWidth={1.6} />
+      <Line points={[[xLine - tick, minY, maxZ], [xLine + tick, minY, maxZ]]} color={lineColor} lineWidth={1.6} />
+      <Line points={[[xLine - tick, maxY, maxZ], [xLine + tick, maxY, maxZ]]} color={lineColor} lineWidth={1.6} />
+      <Text
+        position={[xLine + tick * 2.2, (minY + maxY) / 2, maxZ]}
+        fontSize={fontSize}
+        color={labelColor}
+        outlineWidth={fontSize * 0.12}
+        outlineColor={outlineColor}
+        anchorX="left"
+        anchorY="middle"
+      >
+        {`A: ${dy.toFixed(1)} mm`}
+      </Text>
+
+      {/* Overall Depth (Z) */}
+      <Line points={[[xLine, yFloor, minZ], [xLine, yFloor, maxZ]]} color={lineColor} lineWidth={1.6} />
+      <Line points={[[xLine - tick, yFloor, minZ], [xLine + tick, yFloor, minZ]]} color={lineColor} lineWidth={1.6} />
+      <Line points={[[xLine - tick, yFloor, maxZ], [xLine + tick, yFloor, maxZ]]} color={lineColor} lineWidth={1.6} />
+      <Text
+        position={[xLine + tick * 2.0, yFloor + fontSize * 0.5, (minZ + maxZ) / 2]}
+        fontSize={fontSize}
+        color={labelColor}
+        outlineWidth={fontSize * 0.12}
+        outlineColor={outlineColor}
+        anchorX="left"
+        anchorY="middle"
+      >
+        {`P: ${dz.toFixed(1)} mm`}
+      </Text>
+
+      {/* Selected Part Compact Caliper */}
+      {selectedDisplayPart && (() => {
+        const sp = selectedDisplayPart.transform?.position || [0, 0, 0];
+        const ss = selectedDisplayPart.transform?.scale || [1, 1, 1];
+        const syTop = sp[1] + Math.abs(ss[1]) / 2 + Math.max(0.8, span * 0.04);
+        const sFont = Math.max(0.5, fontSize * 0.82);
+        return (
+          <group>
+            <Line
+              points={[
+                [sp[0] - Math.abs(ss[0]) / 2, syTop, sp[2]],
+                [sp[0] + Math.abs(ss[0]) / 2, syTop, sp[2]],
+              ]}
+              color="#38bdf8"
+              lineWidth={1.8}
+            />
+            <Text
+              position={[sp[0], syTop + sFont * 0.9, sp[2]]}
+              fontSize={sFont}
+              color="#38bdf8"
+              outlineWidth={sFont * 0.14}
+              outlineColor={outlineColor}
+              anchorX="center"
+              anchorY="middle"
+            >
+              {`${Math.abs(ss[0]).toFixed(1)} × ${Math.abs(ss[1]).toFixed(1)} × ${Math.abs(ss[2]).toFixed(1)} mm`}
+            </Text>
+          </group>
+        );
+      })()}
+    </group>
+  );
+}
+
+type WireSignalType = "VCC" | "GND" | "DATA" | "PWM";
+
+interface ReverseWireSpec {
+  id: string;
+  fromPartId: string;
+  fromPartName: string;
+  fromPin: string;
+  toPartId: string;
+  toPartName: string;
+  toPin: string;
+  signalType: WireSignalType;
+  color: string;
+  description: string;
+}
+
+const WIRE_TYPE_COLORS: Record<WireSignalType, string> = {
+  VCC: "#ef4444",
+  GND: "#64748b",
+  DATA: "#06b6d4",
+  PWM: "#f59e0b",
+};
+
+function classifyWireSignal(fromPin: string, toPin: string, fromName: string, toName: string): WireSignalType {
+  const combined = `${fromPin} ${toPin} ${fromName} ${toName}`.toUpperCase();
+  if (combined.includes("GND") || combined.includes("TERRA") || combined.includes("NEG")) return "GND";
+  if (
+    combined.includes("VCC") ||
+    combined.includes("5V") ||
+    combined.includes("3V") ||
+    combined.includes("3.3V") ||
+    combined.includes("BATERIA") ||
+    combined.includes("LIPO") ||
+    combined.includes("BAT") ||
+    combined.includes("PWR") ||
+    combined.includes("MOTOR")
+  ) {
+    return "VCC";
+  }
+  if (
+    combined.includes("PWM") ||
+    combined.includes("LED") ||
+    combined.includes("FAROL") ||
+    combined.includes("LANTERNA") ||
+    combined.includes("AUDIO") ||
+    combined.includes("SPEAKER") ||
+    combined.includes("SERVO") ||
+    combined.includes("HÉLICE")
+  ) {
+    return "PWM";
+  }
+  return "DATA";
+}
+
+function ReverseWire3D({
+  startPos,
+  endPos,
+  color,
+  isHighlighted,
+  dimmed,
+  onSelect,
+}: {
+  startPos: [number, number, number];
+  endPos: [number, number, number];
+  color: string;
+  isHighlighted: boolean;
+  dimmed: boolean;
+  onSelect: () => void;
+}) {
+  const curve = useMemo(() => {
+    const start = new THREE.Vector3(...startPos);
+    const end = new THREE.Vector3(...endPos);
+    const mid = start.clone().lerp(end, 0.5);
+    const dist = start.distanceTo(end);
+    mid.y += Math.min(2.8, Math.max(0.6, dist * 0.14));
+    return new THREE.CatmullRomCurve3([start, mid, end]);
+  }, [startPos, endPos]);
+
+  const tubeRadius = isHighlighted ? 0.24 : 0.13;
+
+  return (
+    <group
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+    >
+      <mesh>
+        <tubeGeometry args={[curve, 28, tubeRadius, 10, false]} />
+        <meshStandardMaterial
+          color={color}
+          emissive={isHighlighted ? color : "#000000"}
+          emissiveIntensity={isHighlighted ? 1.4 : 0.25}
+          metalness={0.3}
+          roughness={0.35}
+          transparent={dimmed}
+          opacity={dimmed ? 0.25 : 0.95}
+        />
+      </mesh>
+      <mesh position={startPos}>
+        <sphereGeometry args={[isHighlighted ? 0.34 : 0.22, 12, 12]} />
+        <meshStandardMaterial color={color} emissive={color} emissiveIntensity={isHighlighted ? 1.2 : 0.4} />
+      </mesh>
+      <mesh position={endPos}>
+        <sphereGeometry args={[isHighlighted ? 0.34 : 0.22, 12, 12]} />
+        <meshStandardMaterial color={color} emissive={color} emissiveIntensity={isHighlighted ? 1.2 : 0.4} />
+      </mesh>
+    </group>
+  );
+}
+
+function classifyPartLayer(part: any): {
+  layer: "CORE" | "CHASSIS" | "EXTERIOR" | "ACTUATOR" | "OPTICS";
+  label: string;
+} {
+  const n = (part.name || "").toLowerCase();
+  if (
+    n.includes("bateria") ||
+    n.includes("lipo") ||
+    n.includes("touchpad") ||
+    n.includes("painel") ||
+    n.includes("volante") ||
+    n.includes("banco") ||
+    n.includes("esp32") ||
+    n.includes("arduino") ||
+    n.includes("stm32") ||
+    n.includes("sensor") ||
+    n.includes("placa") ||
+    n.includes("coletor")
+  ) {
+    return { layer: "CORE", label: "Núcleo & Eletrônica" };
+  }
+  if (
+    n.includes("roda") ||
+    n.includes("pneu") ||
+    n.includes("aro esportivo") ||
+    n.includes("pinça") ||
+    n.includes("motor") ||
+    n.includes("hélice") ||
+    n.includes("skid") ||
+    n.includes("montante") ||
+    n.includes("para-lama") ||
+    n.includes("fender") ||
+    n.includes("gimbal") ||
+    n.includes("braço")
+  ) {
+    return { layer: "ACTUATOR", label: "Propulsão & Mecânica" };
+  }
+  if (
+    n.includes("lente") ||
+    n.includes("prisma") ||
+    n.includes("hud") ||
+    n.includes("para-brisa") ||
+    n.includes("vidro") ||
+    n.includes("janela") ||
+    n.includes("farol") ||
+    n.includes("lanterna") ||
+    n.includes("câmera") ||
+    n.includes("led")
+  ) {
+    return { layer: "OPTICS", label: "Óptica & Vidros" };
+  }
+  if (
+    n.includes("chassi") ||
+    n.includes("assoalho") ||
+    n.includes("fuselagem") ||
+    n.includes("armação") ||
+    n.includes("aro ") ||
+    n.includes("ponte") ||
+    n.includes("dobradiça")
+  ) {
+    return { layer: "CHASSIS", label: "Estrutura & Chassi" };
+  }
+  return { layer: "EXTERIOR", label: "Carengem & Acabamento" };
+}
+
 function PartMesh({
   id,
   position,
@@ -1165,7 +1669,8 @@ function PartMesh({
   onTransformUpdate,
   transformMode = "translate",
   showLabels = true,
-  showDimensions = false,
+  disableTransform = false,
+  highlightColor,
 }: any) {
   const isSelected = selectedPart?.id === id;
   const meshRef = useRef<any>(null);
@@ -1237,16 +1742,18 @@ function PartMesh({
       mappedType = "smd";
   }
 
+  const gizmoEnabled = isSelected && !disableTransform;
+
   return (
     <TransformControls
       size={
         typeof window !== "undefined" && window.innerWidth < 768 ? 2.5 : 1.5
       }
       object={meshRef}
-      enabled={isSelected}
+      enabled={gizmoEnabled}
       mode={transformMode}
       onMouseUp={() => {
-        if (meshRef.current) {
+        if (meshRef.current && !disableTransform) {
           const newScale = [
             scale[0] * meshRef.current.scale.x,
             scale[1] * meshRef.current.scale.y,
@@ -1268,9 +1775,9 @@ function PartMesh({
           });
         }
       }}
-      showX={isSelected}
-      showY={isSelected}
-      showZ={isSelected}
+      showX={gizmoEnabled}
+      showY={gizmoEnabled}
+      showZ={gizmoEnabled}
     >
       <group
         ref={meshRef}
@@ -1287,17 +1794,10 @@ function PartMesh({
             <mesh castShadow receiveShadow>
               <boxGeometry args={[15, 15, 15]} />
               <meshBasicMaterial transparent opacity={0.0} />
-              {isSelected && (
-                <Edges scale={1.05} threshold={15} color="white" />
+              {(isSelected || highlightColor) && (
+                <Edges scale={1.05} threshold={15} color={highlightColor || "white"} />
               )}
             </mesh>
-            {showDimensions && (
-              <Html position={[0, scale[1]/2 + 1, 0]} center zIndexRange={[100, 0]} style={{ pointerEvents: "none" }}>
-                <div className="bg-[#16161a]/90 text-white text-[10px] px-2 py-1 rounded shadow-lg border border-[#2d2d33] whitespace-nowrap">
-                  {scale[0].toFixed(1)} x {scale[2].toFixed(1)} {scale[1] !== 1 ? `x ${scale[1].toFixed(1)}` : ""}
-                </div>
-              </Html>
-            )}
           </group>
         ) : (shapeType === "custom" && Array.isArray(subShapes) && subShapes.length > 0) ? (
           <group>
@@ -1314,7 +1814,7 @@ function PartMesh({
                 ) : sub.type === "torus" ? (
                   <torusGeometry args={sub.args || [1, 0.35, 16, 32]} />
                 ) : sub.type === "curved_hook" || sub.type === "bent_tube" ? (
-                  <torusGeometry args={[sub.args?.[0] || 2, sub.args?.[1] || 0.4, 16, 32, sub.args?.[2] || Math.PI * 0.7]} />
+                  <CurvedHookGeometry sx={sub.args?.[0] ?? 0.65} sy={sub.args?.[1] ?? 3.2} sz={sub.args?.[2] ?? 4.4} />
                 ) : sub.type === "elbow_90" ? (
                   <torusGeometry args={[sub.args?.[0] || 2, sub.args?.[1] || 0.4, 16, 32, Math.PI * 0.5]} />
                 ) : sub.type === "elbow_45" ? (
@@ -1324,9 +1824,9 @@ function PartMesh({
                 ) : sub.type === "s_bend" ? (
                   <tubeGeometry args={[new THREE.CatmullRomCurve3([new THREE.Vector3(-1.5, -1, 0), new THREE.Vector3(-0.5, -0.2, 0.2), new THREE.Vector3(0.5, 0.2, -0.2), new THREE.Vector3(1.5, 1, 0)]), 32, sub.args?.[0] || 0.35, 16, false]} />
                 ) : sub.type === "curved_panel" ? (
-                  <cylinderGeometry args={[sub.args?.[0] || 5, sub.args?.[0] || 5, sub.args?.[1] || 4, 32, 4, true, -Math.PI / 5, (2 * Math.PI) / 5]} />
+                  <CurvedPanelGeometry sx={sub.args?.[0] ?? 5} sy={sub.args?.[1] ?? 1.0} sz={sub.args?.[2] ?? 4} />
                 ) : sub.type === "fender_arch" ? (
-                  <cylinderGeometry args={[sub.args?.[0] || 4, sub.args?.[0] || 4, sub.args?.[1] || 2, 32, 2, true, 0, Math.PI]} />
+                  <FenderArchGeometry sx={sub.args?.[0] ?? 7} sy={sub.args?.[1] ?? 2.8} sz={sub.args?.[2] ?? 2.2} />
                 ) : sub.type === "wedge" ? (
                   <cylinderGeometry args={[sub.args?.[0] || 2, sub.args?.[0] || 2, sub.args?.[1] || 2, 3]} />
                 ) : sub.type === "hemisphere" ? (
@@ -1348,25 +1848,18 @@ function PartMesh({
                   metalness={sub.metalness ?? metalness}
                   clearcoat={sub.clearcoat ?? (sub.metalness > 0.5 ? 1 : 0)}
                   clearcoatRoughness={sub.clearcoatRoughness ?? 0.2}
-                  emissive={sub.emissive || "#000000"}
-                  emissiveIntensity={sub.emissiveIntensity ?? (sub.emissive && sub.emissive !== "#000000" ? 1.5 : 0)}
+                  emissive={highlightColor || sub.emissive || "#000000"}
+                  emissiveIntensity={highlightColor ? 0.6 : (sub.emissiveIntensity ?? (sub.emissive && sub.emissive !== "#000000" ? 1.5 : 0))}
                   side={THREE.DoubleSide}
                 />
               </mesh>
             ))}
-            {isSelected && (
+            {(isSelected || highlightColor) && (
               <mesh castShadow receiveShadow>
                 <boxGeometry args={scale} />
                 <meshBasicMaterial transparent opacity={0.0} />
-                <Edges scale={1.05} threshold={15} color="#00ffff" />
+                <Edges scale={1.05} threshold={15} color={highlightColor || "#00ffff"} />
               </mesh>
-            )}
-            {showDimensions && (
-              <Html position={[0, scale[1]/2 + 1, 0]} center zIndexRange={[100, 0]} style={{ pointerEvents: "none" }}>
-                <div className="bg-[#16161a]/90 text-white text-[10px] px-2 py-1 rounded shadow-lg border border-[#2d2d33] whitespace-nowrap">
-                  {scale[0].toFixed(1)} x {scale[2].toFixed(1)} {scale[1] !== 1 ? `x ${scale[1].toFixed(1)}` : ""}
-                </div>
-              </Html>
             )}
           </group>
         ) : (
@@ -1390,7 +1883,7 @@ function PartMesh({
             ) : shapeType === "ring" ? (
               <ringGeometry args={[scale[0] / 3, scale[0] / 2, 32]} />
             ) : shapeType === "curved_hook" || shapeType === "bent_tube" ? (
-              <torusGeometry args={[scale[0] / 2, Math.max(0.12, Math.min(scale[0], scale[1]) / 3.5), 16, 32, Math.PI * 0.7]} />
+              <CurvedHookGeometry sx={scale[0]} sy={scale[1]} sz={scale[2]} />
             ) : shapeType === "elbow_90" ? (
               <torusGeometry args={[scale[0] / 2, Math.max(0.12, Math.min(scale[0], scale[1]) / 3.5), 16, 32, Math.PI * 0.5]} />
             ) : shapeType === "elbow_45" ? (
@@ -1402,9 +1895,9 @@ function PartMesh({
             ) : shapeType === "curved_line" ? (
               <tubeGeometry args={[new THREE.CatmullRomCurve3([new THREE.Vector3(-scale[0]/2, -scale[1]/4, 0), new THREE.Vector3(0, scale[1]/2, scale[2]/4), new THREE.Vector3(scale[0]/2, -scale[1]/4, 0)]), 32, Math.max(0.1, scale[0]/10), 16, false]} />
             ) : shapeType === "curved_panel" ? (
-              <cylinderGeometry args={[Math.max(scale[0], scale[2]) * 0.9, Math.max(scale[0], scale[2]) * 0.9, scale[2], 32, 4, true, -Math.PI / 5, (2 * Math.PI) / 5]} />
+              <CurvedPanelGeometry sx={scale[0]} sy={scale[1]} sz={scale[2]} />
             ) : shapeType === "fender_arch" ? (
-              <cylinderGeometry args={[scale[0] / 2, scale[0] / 2, scale[2], 32, 2, true, 0, Math.PI]} />
+              <FenderArchGeometry sx={scale[0]} sy={scale[1]} sz={scale[2]} />
             ) : shapeType === "wedge" ? (
               <cylinderGeometry args={[scale[0] / 2, scale[0] / 2, scale[2], 3]} />
             ) : shapeType === "dodecahedron" ? (
@@ -1430,32 +1923,25 @@ function PartMesh({
               metalness={metalness}
               clearcoat={clearcoat || (metalness > 0.5 ? 1 : 0)}
               clearcoatRoughness={clearcoatRoughness}
-              emissive={emissive || "#000000"}
-              emissiveIntensity={emissiveIntensity || (emissive && emissive !== "#000000" ? 1.5 : 0)}
+              emissive={highlightColor || emissive || "#000000"}
+              emissiveIntensity={highlightColor ? 0.55 : (emissiveIntensity || (emissive && emissive !== "#000000" ? 1.5 : 0))}
               side={THREE.DoubleSide}
             />
             {(!transparent && opacity >= 0.9 && (!emissive || emissive === "#000000")) && (
               <Edges
                 scale={1}
                 threshold={30}
-                color={isSelected ? "#38bdf8" : "#1e293b"}
+                color={highlightColor || (isSelected ? "#38bdf8" : "#1e293b")}
               />
-            )}
-            {showDimensions && (
-              <Html position={[0, scale[1]/2 + 1, 0]} center zIndexRange={[100, 0]} style={{ pointerEvents: "none" }}>
-                <div className="bg-[#16161a]/90 text-white text-[10px] px-2 py-1 rounded shadow-lg border border-[#2d2d33] whitespace-nowrap">
-                  {scale[0].toFixed(1)} x {scale[2].toFixed(1)} {scale[1] !== 1 ? `x ${scale[1].toFixed(1)}` : ""}
-                </div>
-              </Html>
             )}
           </mesh>
         )}
         {showLabels && (
         <Text
           position={[0, scale[1] / 2 + 1.2, 0]}
-          fontSize={0.15}
-          color={isSelected ? "#ffffff" : "#888888"}
-          outlineWidth={0.02}
+          fontSize={0.28}
+          color={highlightColor || (isSelected ? "#ffffff" : "#888888")}
+          outlineWidth={0.03}
           outlineColor="#000000"
           anchorX="center"
           anchorY="middle"
@@ -1523,6 +2009,7 @@ export function AllvaCreator() {
       return false;
     }
   });
+  const { showToast, aiWorking, registerCreatorPartsHandler } = useEditor();
   const [parts, setParts] = useState(INITIAL_PARTS_DATA);
   const [projectName, setProjectName] = useState("SEM TÍTULO");
   const [projectDesc, setProjectDesc] = useState("");
@@ -1553,6 +2040,12 @@ export function AllvaCreator() {
   } | null>(null);
   const [isGeneratingEnclosure, setIsGeneratingEnclosure] = useState(false);
   const [showListSidebar, setShowListSidebar] = useState(true);
+  const [rightSidebarTab, setRightSidebarTab] = useState<"MATERIALS" | "REVERSE">("MATERIALS");
+  const [showReverseEng, setShowReverseEng] = useState(false);
+  const [explodeFactor, setExplodeFactor] = useState(0);
+  const [showReverseWires, setShowReverseWires] = useState(true);
+  const [selectedWireIdx, setSelectedWireIdx] = useState<number | null>(null);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [activeSimulation, setActiveSimulation] = useState(false);
   const [studioTheme, setStudioTheme] = useState<"dark" | "light">(() => {
     try {
@@ -1744,14 +2237,234 @@ export function AllvaCreator() {
       setParts(newParts);
       if (newProjectName) {
         setProjectName(newProjectName.toUpperCase());
-        setProjectDesc(`Design 3D Ultra Realista: ${newProjectName.toUpperCase()}`);
+        setProjectDesc(`Design 3D Realista: ${newProjectName.toUpperCase()}`);
       }
       setSelectedPart(null);
+      setSelectedWireIdx(null);
+      setExplodeFactor(0);
     } else {
       setParts(prev => [...prev, ...newParts]);
     }
     consumeQuota();
   };
+
+  const latestAddPartsRef = useRef(handleAddGeneratedParts);
+  latestAddPartsRef.current = handleAddGeneratedParts;
+
+  useEffect(() => {
+    registerCreatorPartsHandler((generatedParts, replace, newName) => {
+      latestAddPartsRef.current(generatedParts, replace, newName);
+    });
+    return () => registerCreatorPartsHandler(undefined);
+  }, [registerCreatorPartsHandler]);
+
+  const displayParts = useMemo(() => {
+    if (!showReverseEng || explodeFactor <= 0.005 || parts.length === 0) {
+      return parts;
+    }
+
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    parts.forEach((p) => {
+      const pos = p.transform?.position || [0, 0, 0];
+      minX = Math.min(minX, pos[0]);
+      minY = Math.min(minY, pos[1]);
+      minZ = Math.min(minZ, pos[2]);
+      maxX = Math.max(maxX, pos[0]);
+      maxY = Math.max(maxY, pos[1]);
+      maxZ = Math.max(maxZ, pos[2]);
+    });
+
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const cz = (minZ + maxZ) / 2;
+    const span = Math.max(10, maxX - minX, maxY - minY, maxZ - minZ);
+
+    return parts.map((p, idx) => {
+      const pos = p.transform?.position || [0, 0, 0];
+      const { layer } = classifyPartLayer(p);
+      let vx = pos[0] - cx;
+      let vy = pos[1] - cy;
+      let vz = pos[2] - cz;
+
+      if (Math.abs(vx) < 0.4 && Math.abs(vz) < 0.4) {
+        const angle = (idx / Math.max(1, parts.length)) * Math.PI * 2;
+        vx += Math.cos(angle) * 2.5;
+        vz += Math.sin(angle) * 2.5;
+      }
+
+      let ox = 0, oy = 0, oz = 0;
+      if (layer === "CORE") {
+        ox = vx * 0.2;
+        oy = -span * 0.14;
+        oz = vz * 0.2;
+      } else if (layer === "CHASSIS") {
+        ox = vx * 0.22;
+        oy = 0;
+        oz = vz * 0.22;
+      } else if (layer === "ACTUATOR") {
+        ox = vx * 0.85;
+        oy = vy * 0.4 - span * 0.08;
+        oz = vz * 0.7;
+      } else if (layer === "OPTICS") {
+        ox = vx * 0.5;
+        oy = span * 0.46 + Math.max(0, vy) * 0.45;
+        oz = vz * 0.65;
+      } else {
+        ox = vx * 0.7;
+        oy = span * 0.28 + Math.max(0, vy) * 0.35;
+        oz = vz * 0.55;
+      }
+
+      return {
+        ...p,
+        transform: {
+          ...p.transform,
+          position: [
+            pos[0] + ox * explodeFactor,
+            pos[1] + oy * explodeFactor,
+            pos[2] + oz * explodeFactor,
+          ],
+        },
+      };
+    });
+  }, [parts, showReverseEng, explodeFactor]);
+
+  const reverseWires = useMemo<ReverseWireSpec[]>(() => {
+    if (parts.length < 2) return [];
+    if (wiringConnections.length > 0) {
+      return wiringConnections
+        .map((conn, idx) => {
+          const fromP = parts.find((p) => p.id === conn.fromPart);
+          const toP = parts.find((p) => p.id === conn.toPart);
+          if (!fromP || !toP) return null;
+          const sig = classifyWireSignal(conn.fromPin, conn.toPin, fromP.name, toP.name);
+          return {
+            id: `rev_wire_${idx}`,
+            fromPartId: fromP.id,
+            fromPartName: fromP.name,
+            fromPin: conn.fromPin,
+            toPartId: toP.id,
+            toPartName: toP.name,
+            toPin: conn.toPin,
+            signalType: sig,
+            color: WIRE_TYPE_COLORS[sig],
+            description: `${sig}: ${fromP.name} (${conn.fromPin}) → ${toP.name} (${conn.toPin})`,
+          };
+        })
+        .filter(Boolean) as ReverseWireSpec[];
+    }
+
+    // Derive logical electrical / control harness connections for 3D mechanical + smart assemblies
+    const findMatch = (keywords: string[]) =>
+      parts.find((p) => keywords.some((k) => (p.name || "").toLowerCase().includes(k)));
+    const findAll = (keywords: string[]) =>
+      parts.filter((p) => keywords.some((k) => (p.name || "").toLowerCase().includes(k)));
+
+    const powerPart =
+      findMatch(["bateria", "lipo", "battery", "chassi", "fuselagem", "placa"]) || parts[0];
+    const controlPart =
+      findMatch(["touchpad", "painel", "hud", "prisma", "esp32", "arduino", "stm32", "gimbal", "câmera"]) ||
+      parts.find((p) => p.id !== powerPart.id) ||
+      parts[0];
+
+    const targets = findAll([
+      "farol",
+      "lanterna",
+      "led",
+      "speaker",
+      "câmera",
+      "hud",
+      "prisma",
+      "touchpad",
+      "sensor",
+      "motor",
+      "rotor",
+      "hélice",
+      "pinça",
+      "gimbal",
+      "volante",
+      "painel",
+    ]).filter((p) => p.id !== powerPart.id);
+
+    const generated: ReverseWireSpec[] = [];
+    if (controlPart && controlPart.id !== powerPart.id) {
+      generated.push({
+        id: `auto_pwr_vcc`,
+        fromPartId: powerPart.id,
+        fromPartName: powerPart.name,
+        fromPin: "VCC+",
+        toPartId: controlPart.id,
+        toPartName: controlPart.name,
+        toPin: "VIN",
+        signalType: "VCC",
+        color: WIRE_TYPE_COLORS.VCC,
+        description: `Barramento Principal VCC+ (${powerPart.name} → ${controlPart.name})`,
+      });
+      generated.push({
+        id: `auto_pwr_gnd`,
+        fromPartId: powerPart.id,
+        fromPartName: powerPart.name,
+        fromPin: "GND",
+        toPartId: controlPart.id,
+        toPartName: controlPart.name,
+        toPin: "GND",
+        signalType: "GND",
+        color: WIRE_TYPE_COLORS.GND,
+        description: `Referência Terra GND (${powerPart.name} → ${controlPart.name})`,
+      });
+    }
+
+    const hub = controlPart || powerPart;
+    targets.slice(0, 10).forEach((target, i) => {
+      if (target.id === hub.id) return;
+      const tn = (target.name || "").toLowerCase();
+      let sig: WireSignalType = "DATA";
+      let fromPin = `IO_${i + 1}`;
+      let toPin = "SIG";
+      if (tn.includes("motor") || tn.includes("rotor") || tn.includes("farol") || tn.includes("lanterna") || tn.includes("led") || tn.includes("speaker")) {
+        sig = "PWM";
+        fromPin = `PWM_${i + 1}`;
+        toPin = "DRV+";
+      } else if (tn.includes("bateria") || tn.includes("lipo")) {
+        sig = "VCC";
+        fromPin = "BAT+";
+        toPin = "VCC";
+      }
+      generated.push({
+        id: `auto_sig_${i}`,
+        fromPartId: hub.id,
+        fromPartName: hub.name,
+        fromPin,
+        toPartId: target.id,
+        toPartName: target.name,
+        toPin,
+        signalType: sig,
+        color: WIRE_TYPE_COLORS[sig],
+        description: `${sig}: ${hub.name} [${fromPin}] → ${target.name} [${toPin}]`,
+      });
+    });
+
+    if (generated.length === 0) {
+      parts.slice(1, Math.min(8, parts.length)).forEach((p, idx) => {
+        const sig: WireSignalType = idx === 0 ? "VCC" : idx % 2 === 0 ? "PWM" : "DATA";
+        generated.push({
+          id: `auto_struct_${idx}`,
+          fromPartId: parts[0].id,
+          fromPartName: parts[0].name,
+          fromPin: `PORT_${idx + 1}`,
+          toPartId: p.id,
+          toPartName: p.name,
+          toPin: "IN",
+          signalType: sig,
+          color: WIRE_TYPE_COLORS[sig],
+          description: `Ligação ${sig}: ${parts[0].name} → ${p.name}`,
+        });
+      });
+    }
+
+    return generated;
+  }, [parts, wiringConnections]);
 
 
   const handleDrop = (e: any) => {
@@ -1784,9 +2497,13 @@ export function AllvaCreator() {
   const fetchCloudProjects = async () => {
     if (!db || isRemixed) return;
     const user = auth?.currentUser;
-    if (!user) return;
+    if (!user || !isGoogleCloudReady()) return;
     try {
-      const q = query(collection(db, "allvacreator_projects"), where("ownerId", "==", user.uid));
+      const q = query(
+        collection(db, "allvacreator_projects"),
+        where("ownerId", "==", user.uid),
+        limit(50),
+      );
       const snap = await getDocs(q);
       const userProjs = snap.docs.map((d) => {
         const data = d.data();
@@ -1808,12 +2525,18 @@ export function AllvaCreator() {
   };
 
   const deleteCloudProject = async (id: string) => {
-    if (!confirm("Tem certeza que deseja deletar este projeto?")) return;
+    if (deleteConfirmId !== id) {
+      setDeleteConfirmId(id);
+      return;
+    }
     try {
       await deleteDoc(doc(db, "allvacreator_projects", id));
       setCloudProjects((prev) => prev.filter((p) => p.id !== id));
+      setDeleteConfirmId(null);
+      showToast("Projeto removido da nuvem.", "success");
     } catch (e) {
       console.error(e);
+      showToast("Erro ao excluir projeto.", "error");
       handleFirestoreError(e, OperationType.DELETE, `allvacreator_projects/${id}`);
     }
   };
@@ -1839,34 +2562,49 @@ export function AllvaCreator() {
   };
 
   const saveToFirebase = async () => {
-    if (!projectName) return alert("Nome do projeto necessário.");
+    const cleanName = (projectName || "").trim().slice(0, 150);
+    if (!cleanName) {
+      showToast("Informe um nome para o projeto antes de salvar.", "info");
+      return;
+    }
     if (!db || isRemixed) {
-      alert("Salvo localmente. Conecte ao Firebase para salvar nas nuvens.");
+      showToast("Banco na nuvem indisponível no modo offline.", "info");
       return;
     }
 
-    const user = auth?.currentUser;
-    if (!user) {
-      alert("É necessário estar autenticado para salvar.");
+    let user = auth?.currentUser;
+    if (!isGoogleCloudReady()) {
+      try {
+        user = await signInWithGoogle();
+      } catch (authErr) {
+        console.warn("Google login cancelled/failed:", authErr);
+        showToast("Faça login com o Google para salvar na nuvem.", "info");
+        return;
+      }
+    }
+    if (!user || user.isAnonymous) {
+      showToast("Conecte sua conta Google para salvar o projeto.", "info");
       return;
     }
 
     try {
-      const sanitizedId = projectName.replace(/[^a-zA-Z0-9_\-]/g, "_").toLowerCase() || `proj_${Date.now()}`;
-      const docRef = doc(collection(db, "allvacreator_projects"), sanitizedId);
+      const sanitizedSlug =
+        cleanName.replace(/[^a-zA-Z0-9_\-]/g, "_").toLowerCase().slice(0, 64) || `proj_${Date.now()}`;
+      const docId = `${user.uid}_${sanitizedSlug}`.slice(0, 128);
+      const docRef = doc(collection(db, "allvacreator_projects"), docId);
       await setDoc(docRef, {
         ownerId: user.uid,
-        name: projectName,
-        desc: projectDesc,
-        parts,
-        wiringConnections,
-        updatedAt: new Date().toISOString(),
+        name: cleanName,
+        desc: (projectDesc || "").slice(0, 2000),
+        parts: (parts || []).slice(0, 500),
+        wiringConnections: (wiringConnections || []).slice(0, 500),
+        updatedAt: serverTimestamp(),
       });
-      alert("Projeto salvo na nuvem com sucesso!");
+      showToast("Projeto salvo na nuvem com sucesso!", "success");
     } catch (e) {
       console.error("Erro ao salvar", e);
+      showToast("Erro ao salvar projeto na nuvem.", "error");
       handleFirestoreError(e, OperationType.WRITE, "allvacreator_projects");
-      alert("Erro ao salvar o projeto. Verifique suas permissões.");
     }
   };
   const [aiPrompt, setAiPrompt] = useState("");
@@ -1933,7 +2671,7 @@ export function AllvaCreator() {
   const handleGenerateLogic = async () => {
     if (!selectedPart) return;
     if (aiQuota <= 0) {
-      alert("Você atingiu o limite de gerações por IA (Cota diária).");
+      showToast("Você atingiu o limite diário de gerações por IA.", "info");
       return;
     }
     setIsGeneratingLogic(true);
@@ -1951,7 +2689,6 @@ export function AllvaCreator() {
       if (response.ok) {
         const data = await response.json();
         setLogicCode(data.logicCode);
-        // Update part's default logic
         setParts(
           parts.map((p) =>
             p.id === selectedPart.id
@@ -1964,11 +2701,11 @@ export function AllvaCreator() {
         const errText = await response.text();
         let errMsg = "Erro ao gerar código";
         try { errMsg = JSON.parse(errText).error || errMsg; } catch(e) {}
-        alert(errMsg);
+        showToast(errMsg, "error");
       }
     } catch (e) {
       console.error("Erro ao gerar lógica:", e);
-      alert("Erro ao gerar código.");
+      showToast("Erro ao gerar código.", "error");
     } finally {
       setIsGeneratingLogic(false);
     }
@@ -2003,7 +2740,7 @@ export function AllvaCreator() {
 
   const generateEnclosure = async () => {
     if (aiQuota <= 0) {
-      alert("Você atingiu o limite de gerações por IA (Cota diária).");
+      showToast("Você atingiu o limite diário de gerações por IA.", "info");
       return;
     }
     setIsGeneratingEnclosure(true);
@@ -2021,11 +2758,11 @@ export function AllvaCreator() {
         const errText = await response.text();
         let errMsg = "Tente novamente.";
         try { errMsg = JSON.parse(errText).error || errMsg; } catch(e) {}
-        alert("Erro ao projetar caixa: " + errMsg);
+        showToast("Erro ao projetar caixa: " + errMsg, "error");
       }
     } catch (e) {
       console.error(e);
-      alert("Erro ao conectar.");
+      showToast("Erro ao conectar ao servidor.", "error");
     } finally {
       setIsGeneratingEnclosure(false);
     }
@@ -2034,7 +2771,7 @@ export function AllvaCreator() {
   const handleGenerate = async () => {
     if (!aiPrompt.trim()) return;
     if (aiQuota <= 0) {
-      alert("Você atingiu o limite de gerações por IA (Cota diária).");
+      showToast("Você atingiu o limite diário de gerações por IA.", "info");
       return;
     }
     setIsGenerating(true);
@@ -2055,20 +2792,54 @@ export function AllvaCreator() {
         const errText = await response.text();
         let errMsg = "Erro ao gerar peças";
         try { errMsg = JSON.parse(errText).error || errMsg; } catch(e) {}
-        alert(errMsg);
+        showToast(errMsg, "error");
       }
     } catch (e) {
       console.error(e);
-      alert("Erro ao gerar peças");
+      showToast("Erro ao gerar peças", "error");
     } finally {
       setIsGenerating(false);
       setAiPrompt("");
     }
   };
 
-  const electricalCount = parts.filter((p) => p.category === "Elétrica").length;
-  const mechanicalCount = parts.filter((p) => p.category !== "Elétrica").length;
-  const totalCount = parts.length;
+  const totalSceneBounds = useMemo(() => {
+    if (displayParts.length === 0) return null;
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    displayParts.forEach((p) => {
+      const pos = p.transform?.position || [0, 0, 0];
+      const scl = p.transform?.scale || [1, 1, 1];
+      minX = Math.min(minX, pos[0] - Math.abs(scl[0]) / 2);
+      minY = Math.min(minY, pos[1] - Math.abs(scl[1]) / 2);
+      minZ = Math.min(minZ, pos[2] - Math.abs(scl[2]) / 2);
+      maxX = Math.max(maxX, pos[0] + Math.abs(scl[0]) / 2);
+      maxY = Math.max(maxY, pos[1] + Math.abs(scl[1]) / 2);
+      maxZ = Math.max(maxZ, pos[2] + Math.abs(scl[2]) / 2);
+    });
+    if (!isFinite(minX)) return null;
+    return {
+      width: (maxX - minX).toFixed(1),
+      height: (maxY - minY).toFixed(1),
+      depth: (maxZ - minZ).toFixed(1),
+    };
+  }, [displayParts]);
+
+  const toggleReverseEng = () => {
+    const next = !showReverseEng;
+    setShowReverseEng(next);
+    if (next) {
+      setViewMode("3D");
+      setExplodeFactor((prev) => (prev < 0.1 ? 0.65 : prev));
+      setRightSidebarTab("REVERSE");
+      setShowListSidebar(true);
+    } else {
+      setExplodeFactor(0);
+      setSelectedWireIdx(null);
+      setRightSidebarTab("MATERIALS");
+    }
+  };
+
   const [mobileTab, setMobileTab] = useState<"CATALOG" | "CANVAS" | "LIST">(
     "CANVAS",
   );
@@ -2335,17 +3106,38 @@ export function AllvaCreator() {
               <Ruler className="w-3 h-3 mr-2 shrink-0" /> DIMENSÕES REAIS
             </button>
             <button
+              onClick={toggleReverseEng}
+              className={`whitespace-nowrap px-3.5 py-1 text-[11px] font-semibold rounded flex items-center transition ${showReverseEng ? "bg-amber-600/25 text-amber-300 border border-amber-500/40" : "text-gray-400 hover:text-white border border-transparent"}`}
+              title="Inspecionar peças separadas, camadas internas e ligações de fios"
+            >
+              <Wrench className="w-3 h-3 mr-1.5 shrink-0" /> ENGENHARIA REVERSA
+            </button>
+            <button
               onClick={() => {
                 if (!showAIAssistant) {
                   handleDismissHint();
                 }
                 setShowAIAssistant(!showAIAssistant);
               }}
-              className={`whitespace-nowrap px-3.5 py-1 text-[11px] font-bold rounded flex items-center transition ${showAIAssistant ? "bg-teal-600 text-white shadow-md border border-teal-500" : "bg-teal-500/15 text-teal-300 hover:bg-teal-500/25 border border-teal-500/40 hover:text-white shadow-sm"}`}
-              title="Abrir o Assistente IA para projetar e modelar designs 3D ultra realistas e completos"
+              className={`whitespace-nowrap px-3.5 py-1 text-[11px] font-bold rounded flex items-center transition ${
+                showAIAssistant
+                  ? "bg-teal-600 text-white shadow-md border border-teal-500"
+                  : aiWorking.creator
+                    ? "bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30"
+                    : "bg-teal-500/15 text-teal-300 hover:bg-teal-500/25 border border-teal-500/40 hover:text-white shadow-sm"
+              }`}
+              title="Abrir o Assistente IA para projetar e modelar designs 3D"
             >
-              <Sparkles className="w-3.5 h-3.5 mr-1.5 text-yellow-300 animate-pulse shrink-0" />
-              {showAIAssistant ? "FECHAR ASSISTENTE IA" : "ASSISTENTE IA (CRIAR 3D)"}
+              {aiWorking.creator && !showAIAssistant ? (
+                <Loader2 className="w-3.5 h-3.5 mr-1.5 text-amber-300 animate-spin shrink-0" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 mr-1.5 text-yellow-300 shrink-0" />
+              )}
+              {showAIAssistant
+                ? "FECHAR ALLVA AI"
+                : aiWorking.creator
+                  ? "IA TRABALHANDO..."
+                  : "ASSISTENTE IA (CRIAR 3D)"}
             </button>
           </div>
           <div className="flex bg-[#0f0f13] border border-[#2d2d33] rounded p-0.5 items-center shrink-0">
@@ -2485,17 +3277,35 @@ export function AllvaCreator() {
                         <div className="flex items-center gap-2 mt-3">
                           <button
                             onClick={() => loadCloudProject(proj)}
-                            className="flex-1 bg-teal-600 hover:bg-teal-900/300 text-white rounded py-1.5 text-xs font-bold transition"
+                            className="flex-1 bg-teal-600 hover:bg-teal-500 text-white rounded py-1.5 text-xs font-bold transition"
                           >
                             Abrir
                           </button>
+                          {deleteConfirmId === proj.id ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={() => deleteCloudProject(proj.id)}
+                                className="px-2.5 py-1.5 bg-red-600 hover:bg-red-500 text-white rounded text-[11px] font-bold transition"
+                              >
+                                Confirmar
+                              </button>
+                              <button
+                                onClick={() => setDeleteConfirmId(null)}
+                                className="px-2 py-1.5 bg-[#23232a] text-gray-300 rounded text-[11px] font-medium hover:text-white"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => deleteCloudProject(proj.id)}
+                              className="p-1.5 text-gray-400 hover:text-red-400 transition rounded border border-[#2d2d33] hover:border-red-500/40"
+                              title="Excluir projeto"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
-                        <button
-                          onClick={() => deleteCloudProject(proj.id)}
-                          className="absolute top-4 right-4 text-gray-500 hover:text-red-500 transition opacity-0 group-hover:opacity-100"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
                       </div>
                     ))}
                   </div>
@@ -2592,39 +3402,77 @@ export function AllvaCreator() {
                     </mesh>
                   )}
 
-                {parts.map((part) => (
-                  <PartMesh
-                    key={part.id}
-                    id={part.id}
-                    showLabels={showLabels}
-                    showDimensions={showDimensions}
-                    position={part.transform.position}
-                    rotation={part.transform.rotation}
-                    scale={part.transform.scale}
-                    color={part.hexColor}
-                    name={part.name}
-                    shapeType={part.shapeType}
-                    subShapes={part.subShapes}
-                    metalness={part.metalness}
-                    roughness={part.roughness}
-                    emissive={part.emissive}
-                    emissiveIntensity={part.emissiveIntensity}
-                    opacity={part.opacity}
-                    transparent={part.transparent}
-                    clearcoat={part.clearcoat}
-                    clearcoatRoughness={part.clearcoatRoughness}
-                    selectedPart={selectedPart}
-                    isActive={activeSimulation}
-                    onSelectPart={() => handleSelectPart(part)}
-                    onTransformUpdate={handleTransformUpdate}
-                    transformMode={transformMode}
-                  />
-                ))}
+                {displayParts.map((part) => {
+                  const activeWire = selectedWireIdx !== null ? reverseWires[selectedWireIdx] : null;
+                  const wireHighlight =
+                    activeWire && (activeWire.fromPartId === part.id || activeWire.toPartId === part.id)
+                      ? activeWire.color
+                      : undefined;
+                  return (
+                    <PartMesh
+                      key={part.id}
+                      id={part.id}
+                      showLabels={showLabels}
+                      position={part.transform.position}
+                      rotation={part.transform.rotation}
+                      scale={part.transform.scale}
+                      color={part.hexColor}
+                      name={part.name}
+                      shapeType={part.shapeType}
+                      subShapes={part.subShapes}
+                      metalness={part.metalness}
+                      roughness={part.roughness}
+                      emissive={part.emissive}
+                      emissiveIntensity={part.emissiveIntensity}
+                      opacity={part.opacity}
+                      transparent={part.transparent}
+                      clearcoat={part.clearcoat}
+                      clearcoatRoughness={part.clearcoatRoughness}
+                      selectedPart={selectedPart}
+                      isActive={activeSimulation}
+                      onSelectPart={() => handleSelectPart(part)}
+                      onTransformUpdate={handleTransformUpdate}
+                      transformMode={transformMode}
+                      disableTransform={showReverseEng && explodeFactor > 0.01}
+                      highlightColor={wireHighlight}
+                    />
+                  );
+                })}
 
-                {/* 3D Copper Wiring */}
-                {wiringConnections.map((conn, idx) => {
-                  const p1 = parts.find((p) => p.id === conn.fromPart);
-                  const p2 = parts.find((p) => p.id === conn.toPart);
+                <DimensionsOverlay3D
+                  parts={displayParts}
+                  selectedPart={selectedPart}
+                  studioTheme={studioTheme}
+                  visible={showDimensions && (viewMode === "3D" || viewMode === "ENCLOSURE")}
+                />
+
+                {/* 3D Reverse Engineering Color-Coded Wiring */}
+                {showReverseEng && showReverseWires && reverseWires.map((wire, idx) => {
+                  const p1 = displayParts.find((p) => p.id === wire.fromPartId);
+                  const p2 = displayParts.find((p) => p.id === wire.toPartId);
+                  if (!p1 || !p2) return null;
+                  const isHighlighted = selectedWireIdx === idx;
+                  const dimmed = selectedWireIdx !== null && !isHighlighted;
+                  return (
+                    <ReverseWire3D
+                      key={wire.id}
+                      startPos={p1.transform.position as [number, number, number]}
+                      endPos={p2.transform.position as [number, number, number]}
+                      color={wire.color}
+                      isHighlighted={isHighlighted}
+                      dimmed={dimmed}
+                      onSelect={() => {
+                        setSelectedWireIdx(isHighlighted ? null : idx);
+                        setSelectedPart(p2);
+                      }}
+                    />
+                  );
+                })}
+
+                {/* 3D Copper Wiring (Normal Wiring Mode) */}
+                {!showReverseEng && wiringConnections.map((conn, idx) => {
+                  const p1 = displayParts.find((p) => p.id === conn.fromPart);
+                  const p2 = displayParts.find((p) => p.id === conn.toPart);
                   if (!p1 || !p2) return null;
                   return (
                     <CopperWire3D
@@ -2640,44 +3488,128 @@ export function AllvaCreator() {
                   autoRotate={autoRotate && !selectedPart}
                 />
               </Canvas>
-              {/* Floating Light/Dark Mode Switcher on 3D Canvas */}
+              {/* Floating Light/Dark Mode Switcher + Dimensions Summary on 3D Canvas */}
               {(viewMode === "3D" || viewMode === "ENCLOSURE") && (
-                <div className={`absolute top-6 right-6 z-10 flex items-center backdrop-blur-md border rounded-lg p-0.5 shadow-lg transition-colors ${
-                  studioTheme === "light" 
-                    ? "bg-white/90 border-slate-200 shadow-slate-200/50" 
-                    : "bg-[#16161a]/90 border-[#2d2d33] shadow-black/40"
-                }`}>
-                  <button
-                    onClick={() => toggleTheme("dark")}
-                    className={`px-2.5 py-1 rounded text-[11px] font-bold transition flex items-center gap-1.5 ${
-                      studioTheme === "dark" 
-                        ? "bg-teal-600 text-white shadow-sm" 
-                        : studioTheme === "light" 
-                          ? "text-slate-600 hover:text-slate-900" 
+                <div className="absolute top-4 right-4 z-10 flex flex-col items-end gap-2">
+                  <div className={`flex items-center border rounded-lg p-0.5 shadow-lg transition-colors ${
+                    studioTheme === "light" 
+                      ? "bg-white/95 border-slate-200 shadow-slate-200/50" 
+                      : "bg-[#16161a]/95 border-[#2d2d33] shadow-black/40"
+                  }`}>
+                    <button
+                      onClick={() => toggleTheme("dark")}
+                      className={`px-2.5 py-1 rounded text-[11px] font-bold transition flex items-center gap-1.5 ${
+                        studioTheme === "dark" 
+                          ? "bg-teal-600 text-white shadow-sm" 
+                          : studioTheme === "light" 
+                            ? "text-slate-600 hover:text-slate-900" 
+                            : "text-gray-400 hover:text-white"
+                      }`}
+                      title="Modo Escuro (Estúdio Dark)"
+                    >
+                      <Moon className="w-3.5 h-3.5 text-cyan-400" />
+                      <span className="text-[10px]">Dark</span>
+                    </button>
+                    <button
+                      onClick={() => toggleTheme("light")}
+                      className={`px-2.5 py-1 rounded text-[11px] font-bold transition flex items-center gap-1.5 ${
+                        studioTheme === "light" 
+                          ? "bg-teal-600 text-white shadow-sm" 
                           : "text-gray-400 hover:text-white"
+                      }`}
+                      title="Modo Claro (Estúdio Light CAD)"
+                    >
+                      <Sun className="w-3.5 h-3.5 text-amber-400" />
+                      <span className="text-[10px]">Light</span>
+                    </button>
+                  </div>
+
+                  {showDimensions && totalSceneBounds && (
+                    <div className={`px-3 py-2 rounded-lg border shadow-md text-[11px] font-mono ${
+                      studioTheme === "light"
+                        ? "bg-white/95 border-slate-200 text-slate-800"
+                        : "bg-[#16161a]/95 border-[#2d2d33] text-gray-200"
+                    }`}>
+                      <div className="text-[9px] font-sans font-bold uppercase tracking-wider text-teal-500 mb-0.5">
+                        Medidas Totais
+                      </div>
+                      <div>{totalSceneBounds.width} × {totalSceneBounds.height} × {totalSceneBounds.depth} mm</div>
+                      {selectedPart && (
+                        <div className="mt-1 pt-1 border-t border-[#2d2d33]/40 text-cyan-400 text-[10px]">
+                          Peça: {selectedPart.transform.scale[0].toFixed(1)} × {selectedPart.transform.scale[1].toFixed(1)} × {selectedPart.transform.scale[2].toFixed(1)} mm
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Reverse Engineering Bottom Slider & Controls (No backdrop-blur over WebGL) */}
+              {showReverseEng && viewMode === "3D" && (
+                <div className={`absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center gap-3 px-4 py-2.5 rounded-xl border shadow-xl max-w-[94%] ${
+                  studioTheme === "light"
+                    ? "bg-white/95 border-slate-200 text-slate-800"
+                    : "bg-[#16161a]/95 border-[#2d2d33] text-gray-200"
+                }`}>
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-400 shrink-0">
+                    <Wrench className="w-3.5 h-3.5" />
+                    <span>Engenharia Reversa</span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-[190px] flex-1">
+                    <button
+                      onClick={() => setExplodeFactor(0)}
+                      className={`px-2 py-1 rounded text-[10px] font-bold transition ${
+                        explodeFactor < 0.05 ? "bg-teal-600 text-white" : "bg-[#23232a] text-gray-300 hover:text-white"
+                      }`}
+                    >
+                      Montado
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={explodeFactor}
+                      onChange={(e) => setExplodeFactor(parseFloat(e.target.value))}
+                      className="flex-1 accent-amber-500 cursor-pointer h-1.5"
+                      title="Controle Montado ↔ Explodido"
+                    />
+                    <button
+                      onClick={() => setExplodeFactor(1)}
+                      className={`px-2 py-1 rounded text-[10px] font-bold transition ${
+                        explodeFactor > 0.95 ? "bg-amber-600 text-white" : "bg-[#23232a] text-gray-300 hover:text-white"
+                      }`}
+                    >
+                      Explodido ({Math.round(explodeFactor * 100)}%)
+                    </button>
+                  </div>
+                  <button
+                    onClick={() => setShowReverseWires(!showReverseWires)}
+                    className={`px-2.5 py-1 rounded text-[10px] font-bold flex items-center gap-1.5 border transition ${
+                      showReverseWires
+                        ? "bg-cyan-500/15 text-cyan-400 border-cyan-500/40"
+                        : "bg-[#23232a] text-gray-400 border-[#2d2d33] hover:text-white"
                     }`}
-                    title="Modo Escuro (Estúdio Dark)"
                   >
-                    <Moon className="w-3.5 h-3.5 text-cyan-400" />
-                    <span className="text-[10px]">Dark</span>
+                    {showReverseWires ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                    Fios ({reverseWires.length})
                   </button>
                   <button
-                    onClick={() => toggleTheme("light")}
-                    className={`px-2.5 py-1 rounded text-[11px] font-bold transition flex items-center gap-1.5 ${
-                      studioTheme === "light" 
-                        ? "bg-teal-600 text-white shadow-sm" 
-                        : "text-gray-400 hover:text-white"
-                    }`}
-                    title="Modo Claro (Estúdio Light CAD)"
+                    onClick={() => {
+                      setRightSidebarTab("REVERSE");
+                      setShowListSidebar(true);
+                      setMobileTab("LIST");
+                    }}
+                    className="md:hidden px-2.5 py-1 rounded text-[10px] font-bold bg-amber-600 text-white flex items-center gap-1"
                   >
-                    <Sun className="w-3.5 h-3.5 text-amber-400" />
-                    <span className="text-[10px]">Light</span>
+                    <Cable className="w-3 h-3" /> Conexões
                   </button>
                 </div>
               )}
+
               {parts.length === 0 && viewMode === "3D" && !showAIAssistant && !dismissEmptyHint && (
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none p-4 z-10 animate-in fade-in duration-200">
-                  <div className="bg-[#16161a]/95 backdrop-blur-md border border-[#2d2d33] p-6 rounded-2xl max-w-sm text-center shadow-2xl pointer-events-auto relative">
+                  <div className="bg-[#16161a]/95 border border-[#2d2d33] p-6 rounded-2xl max-w-sm text-center shadow-2xl pointer-events-auto relative">
                     <button
                       onClick={handleDismissHint}
                       className="absolute top-3 right-3 text-gray-400 hover:text-white p-1 rounded-lg hover:bg-[#2d2d33] transition"
@@ -2690,7 +3622,7 @@ export function AllvaCreator() {
                     </div>
                     <h3 className="text-sm font-bold text-white mb-1">Área de Trabalho 3D</h3>
                     <p className="text-xs text-gray-400 mb-4 leading-relaxed">
-                      Abra o <strong>Assistente IA</strong> para modelar produtos ultra realistas, acabados e bem detalhados (ex: <em>"Cria um super carro"</em>, <em>"Projeta um drone com câmera 4K"</em>) ou monte peças do catálogo.
+                      Abra o <strong>Allva AI</strong> para modelar produtos completos e bem detalhados (ex: <em>"Cria um super carro"</em>, <em>"Projeta um drone com câmera 4K"</em>) ou monte peças do catálogo.
                     </p>
                     <button
                       onClick={() => {
@@ -2699,7 +3631,12 @@ export function AllvaCreator() {
                       }}
                       className="w-full py-2.5 px-4 bg-gradient-to-r from-teal-600 via-emerald-600 to-blue-600 hover:from-teal-500 hover:to-blue-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-teal-500/20 flex items-center justify-center gap-2"
                     >
-                      <Sparkles className="w-4 h-4 text-yellow-300 animate-pulse" /> Abrir Assistente IA (Criar 3D)
+                      {aiWorking.creator ? (
+                        <Loader2 className="w-4 h-4 text-amber-300 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-4 h-4 text-yellow-300" />
+                      )}
+                      {aiWorking.creator ? "IA trabalhando..." : "Abrir Allva AI (Criar 3D)"}
                     </button>
                   </div>
                 </div>
@@ -3074,19 +4011,42 @@ export function AllvaCreator() {
         </div>
       </div>
 
-      {/* Right Sidebar - Interactive Parts List */}
+      {/* Right Sidebar - Interactive Parts List & Reverse Engineering */}
       <div
         className={`w-full md:w-80 bg-[#16161a] border-l border-[#2d2d33] flex-col shadow-[-2px_0_10px_rgba(0,0,0,0.02)] z-10 shrink-0 h-full overflow-hidden ${mobileTab === "LIST" ? "flex" : "hidden"} ${showListSidebar ? "md:flex" : "md:hidden"}`}
       >
-        <div className="p-4 border-b border-[#2d2d33] shadow-sm flex flex-col gap-3">
-          <div className="flex items-center justify-between">
-            <button 
-              className="flex items-center text-xs font-bold text-gray-300 hover:text-white cursor-pointer"
-              onClick={() => { setShowListSidebar(false); setMobileTab("CANVAS"); }}
-            >
-              <List className="w-4 h-4 mr-2" /> LISTA DE MATERIAIS
-            </button>
-            <div className="flex gap-2">
+        <div className="p-3 border-b border-[#2d2d33] shadow-sm flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex bg-[#0f0f13] p-0.5 rounded-lg border border-[#2d2d33] flex-1">
+              <button
+                onClick={() => setRightSidebarTab("MATERIALS")}
+                className={`flex-1 py-1 px-2 rounded text-[10px] font-bold flex items-center justify-center gap-1 transition ${
+                  rightSidebarTab === "MATERIALS"
+                    ? "bg-teal-600 text-white"
+                    : "text-gray-400 hover:text-white"
+                }`}
+              >
+                <List className="w-3 h-3" /> MATERIAIS ({parts.length})
+              </button>
+              <button
+                onClick={() => {
+                  setRightSidebarTab("REVERSE");
+                  if (!showReverseEng) {
+                    setShowReverseEng(true);
+                    setViewMode("3D");
+                    setExplodeFactor((prev) => (prev < 0.1 ? 0.65 : prev));
+                  }
+                }}
+                className={`flex-1 py-1 px-2 rounded text-[10px] font-bold flex items-center justify-center gap-1 transition ${
+                  rightSidebarTab === "REVERSE"
+                    ? "bg-amber-600 text-white"
+                    : "text-gray-400 hover:text-white"
+                }`}
+              >
+                <Wrench className="w-3 h-3" /> ENG. REVERSA
+              </button>
+            </div>
+            <div className="flex gap-1">
               <button
                 onClick={() => {
                   const newPart = {
@@ -3103,26 +4063,181 @@ export function AllvaCreator() {
                   setParts([...parts, newPart]);
                   handleSelectPart(newPart);
                 }}
-                className="text-teal-400 hover:text-teal-300 p-1 bg-teal-900/20 rounded hover:bg-teal-100 transition-colors"
+                className="text-teal-400 hover:text-teal-300 p-1.5 bg-teal-900/20 rounded hover:bg-teal-900/40 transition-colors"
                 title="Adicionar Componente"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
+              <button
+                onClick={() => {
+                  setShowListSidebar(false);
+                  setMobileTab("CANVAS");
+                }}
+                className="text-gray-400 hover:text-white p-1.5 rounded hover:bg-[#23232a] transition-colors"
+                title="Fechar Painel"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
-          <div className="flex bg-[#0f0f13] border border-[#2d2d33] rounded-md text-xs p-1.5 items-center transition-colors focus-within:border-teal-400 focus-within:bg-[#16161a]">
-            <Search className="w-3.5 h-3.5 text-gray-400 mr-2 ml-1" />
-            <input
-              type="text"
-              placeholder="Buscar componente..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-transparent outline-none text-gray-300"
-            />
-          </div>
+          {rightSidebarTab === "MATERIALS" && (
+            <div className="flex bg-[#0f0f13] border border-[#2d2d33] rounded-md text-xs p-1.5 items-center transition-colors focus-within:border-teal-400 focus-within:bg-[#16161a]">
+              <Search className="w-3.5 h-3.5 text-gray-400 mr-2 ml-1" />
+              <input
+                type="text"
+                placeholder="Buscar componente..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full bg-transparent outline-none text-gray-300"
+              />
+            </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 md:custom-scrollbar">
+          {rightSidebarTab === "REVERSE" ? (
+            <div className="flex flex-col gap-3 p-1">
+              {parts.length === 0 ? (
+                <div className="text-center text-xs text-gray-500 py-8 px-3 border border-dashed border-[#2d2d33] rounded-lg">
+                  Adicione peças ou peça ao <strong>Allva AI</strong> para criar um modelo 3D e analisar suas camadas e conexões aqui.
+                </div>
+              ) : (
+                <>
+                  {/* Explode quick control inside sidebar */}
+                  <div className="bg-[#0f0f13] border border-[#2d2d33] rounded-lg p-2.5">
+                    <div className="flex items-center justify-between text-[10px] font-bold text-amber-400 uppercase tracking-wider mb-2">
+                      <span>Separação de Peças</span>
+                      <span className="font-mono">{Math.round(explodeFactor * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={explodeFactor}
+                      onChange={(e) => setExplodeFactor(parseFloat(e.target.value))}
+                      className="w-full accent-amber-500 cursor-pointer h-1.5 mb-2"
+                    />
+                    <div className="flex gap-1.5">
+                      <button
+                        onClick={() => setExplodeFactor(0)}
+                        className="flex-1 py-1 rounded text-[10px] font-bold bg-[#1c1c22] hover:bg-[#23232a] text-gray-300"
+                      >
+                        Juntar (0%)
+                      </button>
+                      <button
+                        onClick={() => setExplodeFactor(0.8)}
+                        className="flex-1 py-1 rounded text-[10px] font-bold bg-amber-600/20 border border-amber-500/30 text-amber-300 hover:bg-amber-600/30"
+                      >
+                        Separar (80%)
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Color-coded Wires List */}
+                  <div className="bg-[#0f0f13] border border-[#2d2d33] rounded-lg p-2.5">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[10px] font-bold text-cyan-400 uppercase tracking-wider flex items-center gap-1">
+                        <Cable className="w-3 h-3" /> Ligações com Fios ({reverseWires.length})
+                      </span>
+                      {selectedWireIdx !== null && (
+                        <button
+                          onClick={() => setSelectedWireIdx(null)}
+                          className="text-[9px] text-gray-400 hover:text-white underline"
+                        >
+                          Limpar foco
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 mb-2 text-[9px]">
+                      {(["VCC", "GND", "DATA", "PWM"] as WireSignalType[]).map((sig) => (
+                        <span
+                          key={sig}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#16161a] border border-[#2d2d33] text-gray-300 font-mono"
+                        >
+                          <span className="w-2 h-2 rounded-sm" style={{ backgroundColor: WIRE_TYPE_COLORS[sig] }} />
+                          {sig}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto pr-0.5">
+                      {reverseWires.map((wire, idx) => {
+                        const isSel = selectedWireIdx === idx;
+                        return (
+                          <button
+                            key={wire.id}
+                            onClick={() => {
+                              setSelectedWireIdx(isSel ? null : idx);
+                              const targetPart = parts.find((p) => p.id === wire.toPartId);
+                              if (targetPart) handleSelectPart(targetPart);
+                            }}
+                            className={`w-full text-left p-2 rounded border transition flex flex-col gap-1 ${
+                              isSel
+                                ? "bg-cyan-950/30 border-cyan-500/60"
+                                : "bg-[#16161a] border-[#2d2d33] hover:border-gray-500"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded text-white"
+                                style={{ backgroundColor: wire.color }}
+                              >
+                                {wire.signalType}
+                              </span>
+                              <span className="text-[9px] font-mono text-gray-400">
+                                {wire.fromPin} → {wire.toPin}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1 text-[10px] text-gray-200 font-medium">
+                              <span className="truncate flex-1">{wire.fromPartName}</span>
+                              <ArrowRight className="w-3 h-3 text-gray-500 shrink-0" />
+                              <span className="truncate flex-1 text-right">{wire.toPartName}</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Separated Parts Breakdown */}
+                  <div className="bg-[#0f0f13] border border-[#2d2d33] rounded-lg p-2.5">
+                    <div className="text-[10px] font-bold text-gray-300 uppercase tracking-wider mb-2">
+                      Peças Separadas ({parts.length})
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {parts.map((part) => {
+                        const layerInfo = classifyPartLayer(part);
+                        const isSel = selectedPart?.id === part.id;
+                        return (
+                          <button
+                            key={part.id}
+                            onClick={() => handleSelectPart(part)}
+                            className={`w-full text-left px-2 py-1.5 rounded border text-[10px] flex items-center justify-between gap-2 transition ${
+                              isSel
+                                ? "bg-teal-900/25 border-teal-500/60 text-white"
+                                : "bg-[#16161a] border-[#2d2d33] text-gray-300 hover:border-gray-500"
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="w-2.5 h-2.5 rounded-sm shrink-0 border border-white/20"
+                                style={{ backgroundColor: part.hexColor || "#9ca3af" }}
+                              />
+                              <span className="truncate font-medium">{part.name}</span>
+                            </div>
+                            <span className="text-[8.5px] font-mono text-gray-400 shrink-0">
+                              {layerInfo.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+          <>
           {parts
             .filter((p) =>
               p.name.toLowerCase().includes(searchQuery.toLowerCase()),
@@ -3273,6 +4388,8 @@ export function AllvaCreator() {
                 )}
               </div>
             ))}
+          </>
+          )}
         </div>
       </div>
 

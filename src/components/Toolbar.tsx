@@ -20,7 +20,7 @@ import {
   Moon
 } from "lucide-react";
 import { cn } from "../lib/utils";
-import { auth } from "../firebase";
+import { auth, isGoogleCloudReady, signInWithGoogle } from "../firebase";
 import { saveProject } from "../services/projects";
 
 export function Toolbar({
@@ -48,6 +48,12 @@ export function Toolbar({
     setPcbElements,
     currentProjectId,
     setCurrentProjectId,
+    currentProjectName,
+    setCurrentProjectName,
+    code,
+    blocks,
+    setZoom,
+    setPan,
     undo,
     is3DView,
     setIs3DView,
@@ -63,7 +69,9 @@ export function Toolbar({
     isAIChatOpen,
     setIsAIChatOpen,
     boardTheme,
-    setBoardTheme
+    setBoardTheme,
+    showToast,
+    aiWorking
   } = useEditor();
 
   const [isSaving, setIsSaving] = React.useState(false);
@@ -72,13 +80,18 @@ export function Toolbar({
   const loadExample = (type: string) => {
     setActiveTutorialId(type);
     setIsAIChatOpen(true);
+    setZoom(0.8);
+    setPan({ x: 0, y: 0 });
     if (type === 'blink') {
+      setCurrentProjectName('Exemplo: Pisca LED');
       setElements([{ id: '1', type: 'component', x: 200, y: 200, rotation: 0, componentType: 'arduino_uno', name: 'Arduino' }, { id: '2', type: 'component', x: 500, y: 200, rotation: 0, componentType: 'led', name: 'LED 1' }]);
       setPcbElements([{ id: '1', type: 'pcb_component', x: 300, y: 200, rotation: 0, componentType: 'pinheader', name: 'Arduino' }]);
     } else if (type === 'motor') {
+      setCurrentProjectName('Exemplo: Controle de Motor DC');
       setElements([{ id: '1', type: 'component', x: 200, y: 200, rotation: 0, componentType: 'battery', name: '9V' }, { id: '2', type: 'component', x: 400, y: 200, rotation: 0, componentType: 'switch', name: 'SW1' }, { id: '3', type: 'component', x: 600, y: 200, rotation: 0, componentType: 'motor', name: 'M1' }]);
       setPcbElements([{ id: '1', type: 'pcb_component', x: 200, y: 200, rotation: 0, componentType: 'pinheader', name: 'BATT' }]);
     } else if (type === 'simple') {
+      setCurrentProjectName('Exemplo: Circuito Simples');
       setElements([{ id: '1', type: 'component', x: 200, y: 200, rotation: 0, componentType: 'battery', name: '3V' }, { id: '2', type: 'component', x: 400, y: 200, rotation: 0, componentType: 'resistor', name: 'R1' }, { id: '3', type: 'component', x: 550, y: 200, rotation: 0, componentType: 'led', name: 'LED 1' }]);
       setPcbElements([{ id: '1', type: 'pcb_component', x: 200, y: 200, rotation: 0, componentType: 'cr2032', name: 'BATT' }, { id: '2', type: 'pcb_component', x: 300, y: 200, rotation: 0, componentType: 'pad', name: 'R1' }]);
     }
@@ -98,28 +111,47 @@ export function Toolbar({
   };
 
   const handleSave = async () => {
-    if (!auth.currentUser) {
-      alert("Faça login para salvar seus projetos na nuvem.");
-      return;
-    }
     setIsSaving(true);
     try {
+      let user = auth?.currentUser;
+      if (!isGoogleCloudReady()) {
+        try {
+          user = await signInWithGoogle();
+        } catch (authErr: any) {
+          showToast(
+            authErr?.code === "auth/popup-closed-by-user"
+              ? "Login Google cancelado. Salvo apenas localmente."
+              : "Entre com Google para salvar na nuvem.",
+            "info",
+          );
+        }
+      }
+
+      const projectName = currentProjectName || `Projeto ${new Date().toLocaleDateString()}`;
       const id = await saveProject(
-        auth.currentUser.uid,
-        `Projeto ${new Date().toLocaleDateString()}`,
+        user?.uid || "guest_user",
+        projectName,
         elements,
         pcbElements,
         currentProjectId || undefined,
+        code,
+        blocks,
       );
       if (!currentProjectId) {
         setCurrentProjectId(id);
       }
-      alert("Projeto salvo com sucesso!");
+      if (!currentProjectName) {
+        setCurrentProjectName(projectName);
+      }
+      showToast(
+        isGoogleCloudReady()
+          ? "Projeto salvo na nuvem com sucesso!"
+          : "Projeto salvo localmente (entre com Google para sincronizar na nuvem).",
+        "success",
+      );
     } catch (error) {
       console.warn("Could not save project:", error);
-      alert(
-        "Erro ao salvar. Verifique se você tem permissão ou faça login novamente.",
-      );
+      showToast("Erro ao salvar o projeto na nuvem. Tente iniciar sessão novamente.", "error");
     } finally {
       setIsSaving(false);
     }
@@ -406,14 +438,21 @@ export function Toolbar({
           onClick={() => setIsAIChatOpen(!isAIChatOpen)}
           className={cn(
             "flex items-center text-xs md:text-sm px-2 md:px-3 py-1.5 rounded transition gap-1 md:gap-2 border",
-            isAIChatOpen 
-              ? "text-teal-400 bg-teal-500/10 border-teal-500/30 hover:bg-teal-500/20" 
-              : "text-gray-400 border-transparent hover:bg-[#2d2d33] hover:text-gray-300"
+            aiWorking.electronics
+              ? "text-teal-300 bg-teal-500/20 border-teal-400/60 shadow-[0_0_12px_rgba(20,184,166,0.25)]"
+              : isAIChatOpen 
+                ? "text-teal-400 bg-teal-500/10 border-teal-500/30 hover:bg-teal-500/20" 
+                : "text-gray-400 border-transparent hover:bg-[#2d2d33] hover:text-gray-300"
           )}
           title="Assistente IA"
         >
-          <Wand2 className="w-4 h-4" />
-          <span className="hidden md:inline">IA Chat</span>
+          <Wand2 className={cn("w-4 h-4", aiWorking.electronics && "animate-spin text-teal-300")} />
+          <span className="hidden md:inline">
+            {aiWorking.electronics ? "IA trabalhando..." : "IA Chat"}
+          </span>
+          {aiWorking.electronics && (
+            <span className="w-2 h-2 rounded-full bg-teal-400 animate-ping md:hidden" />
+          )}
         </button>
 
         {toggleLeft && (

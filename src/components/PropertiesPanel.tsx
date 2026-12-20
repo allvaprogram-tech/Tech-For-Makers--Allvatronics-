@@ -14,9 +14,12 @@ import {
   Code,
   Lightbulb,
   Sparkles,
-  Bot
+  Bot,
+  Ruler,
+  X
 } from "lucide-react";
 import { cn } from "../lib/utils";
+import { getComponentPhysicalDimensions } from "../lib/dimensions3d";
 
 interface SectionProps {
   title: string;
@@ -457,10 +460,18 @@ export function PropertiesPanel() {
   if (!selectedElement) {
     return (
       <div className="w-64 h-full shrink-0 bg-[#16161a] md:border-r border-[#2d2d33] flex flex-col shadow-xl z-20">
-        <div className="h-10 border-b border-[#2d2d33] flex items-center px-4">
+        <div className="h-10 border-b border-[#2d2d33] flex items-center justify-between px-4">
           <span className="text-xs font-medium text-gray-400">
-            PROPRIEDADES
+            ESPECIFICAÇÕES
           </span>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("close-properties-panel"))}
+            className="md:hidden text-gray-400 hover:text-white p-1"
+            title="Fechar painel"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
         <div className="flex-1 flex flex-col overflow-y-auto p-4 custom-scrollbar">
           {userMode === 'beginner' && activeTutorialId && (
@@ -530,8 +541,16 @@ export function PropertiesPanel() {
 
   return (
     <div className="w-64 h-full shrink-0 bg-[#16161a] md:border-r border-[#2d2d33] flex flex-col shadow-xl z-20">
-      <div className="h-10 border-b border-[#2d2d33] flex items-center px-4 bg-[#1a1a1f]">
-        <span className="text-xs font-medium text-gray-200">INSPECTOR</span>
+      <div className="h-10 border-b border-[#2d2d33] flex items-center justify-between px-4 bg-[#1a1a1f]">
+        <span className="text-xs font-medium text-gray-200">ESPECIFICAÇÕES</span>
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent("close-properties-panel"))}
+          className="md:hidden text-gray-400 hover:text-white p-1"
+          title="Fechar painel"
+        >
+          <X className="w-4 h-4" />
+        </button>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
@@ -556,6 +575,34 @@ export function PropertiesPanel() {
             </PropertyRow>
           )}
         </Section>
+
+        {isComponent && (() => {
+          const phys = getComponentPhysicalDimensions((comp as ComponentEntity).componentType);
+          return (
+            <Section title="Dimensões (Tamanho Real)" icon={Ruler}>
+              <div className="grid grid-cols-3 gap-1.5 text-center bg-[#0f0f13] p-2 rounded-lg border border-[#2d2d33]">
+                <div>
+                  <span className="block text-[9px] text-gray-500">Comp.</span>
+                  <span className="text-[11px] font-mono font-bold text-teal-400">{phys.lengthMm} mm</span>
+                </div>
+                <div>
+                  <span className="block text-[9px] text-gray-500">Larg.</span>
+                  <span className="text-[11px] font-mono font-bold text-sky-400">{phys.widthMm} mm</span>
+                </div>
+                <div>
+                  <span className="block text-[9px] text-gray-500">Alt.</span>
+                  <span className="text-[11px] font-mono font-bold text-amber-400">{phys.heightMm} mm</span>
+                </div>
+              </div>
+              {phys.packageNote && (
+                <div className="flex items-center justify-between text-[10px] text-gray-400 px-1">
+                  <span>Encapsulamento</span>
+                  <span className="font-mono text-gray-200">{phys.packageNote}</span>
+                </div>
+              )}
+            </Section>
+          );
+        })()}
 
         {isComponent && userMode === 'pro' && (
           <Section title="Posição / Transformação" icon={Crosshair}>
@@ -1065,6 +1112,10 @@ export function PropertiesPanel() {
                 }
               />
             </PropertyRow>
+            <div className="flex items-center justify-between text-[10px] text-gray-400 pt-1">
+              <span>Espessura FR4</span>
+              <span className="font-mono text-amber-400">1.6 mm</span>
+            </div>
           </Section>
         )}
       </div>

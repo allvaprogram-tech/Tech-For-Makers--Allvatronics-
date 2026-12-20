@@ -2,6 +2,7 @@ import {
   db,
   auth,
   isRemixed,
+  isGoogleCloudReady,
   handleFirestoreError,
   OperationType,
 } from "../firebase";
@@ -9,12 +10,15 @@ import {
   collection,
   addDoc,
   getDocs,
+  getDoc,
+  setDoc,
   doc,
   updateDoc,
   deleteDoc,
   query,
   where,
-  Timestamp,
+  limit,
+  serverTimestamp,
 } from "firebase/firestore";
 import { v4 as uuidv4 } from "uuid";
 
@@ -24,11 +28,39 @@ export interface ProjectData {
   name: string;
   elements?: string;
   pcbElements?: string;
+  code?: string;
+  blocks?: string;
   parts?: any[];
   wiringConnections?: any[];
   updateAt?: any;
   updatedAt?: any;
 }
+
+const wrapLocalDate = (raw: any) => ({
+  toDate: () => {
+    if (typeof raw === "string" || typeof raw === "number") {
+      const d = new Date(raw);
+      return isNaN(d.getTime()) ? new Date() : d;
+    }
+    if (raw && typeof raw.seconds === "number") {
+      return new Date(raw.seconds * 1000);
+    }
+    return new Date();
+  },
+});
+
+const readLocalProjects = (): ProjectData[] => {
+  try {
+    const lsData = localStorage.getItem("allvatronics_projects");
+    const projects = lsData && lsData !== "undefined" ? JSON.parse(lsData) : [];
+    return projects.map((p: any) => ({
+      ...p,
+      updateAt: wrapLocalDate(p.updateAt || p.updatedAt),
+    }));
+  } catch {
+    return [];
+  }
+};
 
 export const saveProject = async (
   ownerId: string,
@@ -36,65 +68,125 @@ export const saveProject = async (
   elements: any,
   pcbElements: any,
   projectId?: string,
+  code?: string,
+  blocks?: any,
 ) => {
-  if (isRemixed || !auth?.currentUser || !ownerId || ownerId === "guest_user") {
+  const safeName = (name || `Projeto ${new Date().toLocaleDateString()}`).trim().slice(0, 150) || "Projeto Sem Título";
+  const serializedElements = JSON.stringify(elements || []);
+  const serializedPcb = JSON.stringify(pcbElements || []);
+  const serializedCode = typeof code === "string" ? code.slice(0, 100000) : "";
+  const serializedBlocks = blocks ? JSON.stringify(blocks).slice(0, 100000) : "";
+
+  const currentUid = auth?.currentUser?.uid || ownerId || "guest_user";
+  const cloudEnabled = isGoogleCloudReady() && currentUid !== "guest_user";
+
+  if (!cloudEnabled) {
     const lsData = localStorage.getItem("allvatronics_projects");
     const projects = lsData && lsData !== "undefined" ? JSON.parse(lsData) : [];
-    if (projectId) {
-      const p = projects.find((x: any) => x.id === projectId);
+    const nowIso = new Date().toISOString();
+    let pid = projectId;
+    if (pid) {
+      const p = projects.find((x: any) => x.id === pid);
       if (p) {
-        p.elements = JSON.stringify(elements);
-        p.pcbElements = JSON.stringify(pcbElements);
-        p.updateAt = { toDate: () => new Date() };
+        p.name = safeName;
+        p.elements = serializedElements;
+        p.pcbElements = serializedPcb;
+        p.code = serializedCode;
+        p.blocks = serializedBlocks;
+        p.updateAt = nowIso;
+      } else {
+        projects.push({
+          id: pid,
+          ownerId: currentUid,
+          name: safeName,
+          elements: serializedElements,
+          pcbElements: serializedPcb,
+          code: serializedCode,
+          blocks: serializedBlocks,
+          updateAt: nowIso,
+        });
       }
     } else {
-      projectId = uuidv4();
+      pid = uuidv4();
       projects.push({
-        id: projectId,
-        ownerId: ownerId || "guest_user",
-        name,
-        elements: JSON.stringify(elements),
-        pcbElements: JSON.stringify(pcbElements),
-        updateAt: { toDate: () => new Date() },
+        id: pid,
+        ownerId: currentUid,
+        name: safeName,
+        elements: serializedElements,
+        pcbElements: serializedPcb,
+        code: serializedCode,
+        blocks: serializedBlocks,
+        updateAt: nowIso,
       });
     }
     localStorage.setItem("allvatronics_projects", JSON.stringify(projects));
-    return projectId;
+    return pid;
   }
 
   const projectsRef = collection(db, "projects");
-
-  const projectData = {
-    ownerId,
-    name,
-    elements: JSON.stringify(elements),
-    pcbElements: JSON.stringify(pcbElements),
-    updateAt: Timestamp.now(),
+  const basePayload = {
+    ownerId: auth.currentUser.uid,
+    name: safeName,
+    elements: serializedElements,
+    pcbElements: serializedPcb,
+    code: serializedCode,
+    blocks: serializedBlocks,
   };
 
   try {
-    // Keep local cache in sync for resilience
+    let savedId = projectId;
+    if (projectId && /^[a-zA-Z0-9_\-]+$/.test(projectId) && projectId.length <= 128) {
+      const docRef = doc(db, "projects", projectId);
+      const existingSnap = await getDoc(docRef);
+      if (existingSnap.exists() && existingSnap.data()?.ownerId === auth.currentUser.uid) {
+        await updateDoc(docRef, {
+          name: safeName,
+          elements: serializedElements,
+          pcbElements: serializedPcb,
+          code: serializedCode,
+          blocks: serializedBlocks,
+          updateAt: serverTimestamp(),
+        });
+      } else if (!existingSnap.exists()) {
+        await setDoc(docRef, {
+          ...basePayload,
+          createdAt: serverTimestamp(),
+          updateAt: serverTimestamp(),
+        });
+      } else {
+        const createdRef = await addDoc(projectsRef, {
+          ...basePayload,
+          createdAt: serverTimestamp(),
+          updateAt: serverTimestamp(),
+        });
+        savedId = createdRef.id;
+      }
+    } else {
+      const createdRef = await addDoc(projectsRef, {
+        ...basePayload,
+        createdAt: serverTimestamp(),
+        updateAt: serverTimestamp(),
+      });
+      savedId = createdRef.id;
+    }
+
+    // Keep local cache synchronized with ISO timestamps
     try {
       const lsData = localStorage.getItem("allvatronics_projects");
       const lsProjects = lsData && lsData !== "undefined" ? JSON.parse(lsData) : [];
-      const pid = projectId || uuidv4();
+      const pid = savedId!;
+      const nowIso = new Date().toISOString();
       const existingIdx = lsProjects.findIndex((x: any) => x.id === pid);
+      const cachedItem = { ...basePayload, id: pid, updateAt: nowIso };
       if (existingIdx >= 0) {
-        lsProjects[existingIdx] = { ...lsProjects[existingIdx], ownerId, name, elements: JSON.stringify(elements), pcbElements: JSON.stringify(pcbElements), id: pid, updateAt: { toDate: () => new Date() } };
+        lsProjects[existingIdx] = cachedItem;
       } else {
-        lsProjects.push({ ownerId, name, elements: JSON.stringify(elements), pcbElements: JSON.stringify(pcbElements), id: pid, updateAt: { toDate: () => new Date() } });
+        lsProjects.push(cachedItem);
       }
       localStorage.setItem("allvatronics_projects", JSON.stringify(lsProjects));
-    } catch (e) {}
+    } catch {}
 
-    if (projectId) {
-      const docRef = doc(db, "projects", projectId);
-      await updateDoc(docRef, projectData);
-      return projectId;
-    } else {
-      const docRef = await addDoc(projectsRef, projectData);
-      return docRef.id;
-    }
+    return savedId!;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, "projects");
     throw error;
@@ -102,56 +194,43 @@ export const saveProject = async (
 };
 
 export const getProjects = async (ownerId: string) => {
-  if (isRemixed || !auth?.currentUser || !ownerId || ownerId === "guest_user") {
-    const lsData = localStorage.getItem("allvatronics_projects");
-    const projects = lsData && lsData !== "undefined" ? JSON.parse(lsData) : [];
-    return projects.map((p: any) => ({
-      ...p,
-      updateAt: {
-        toDate: () => new Date(p.updateAt?.toDate ? new Date() : p.updateAt || p.updatedAt || new Date()),
-      },
-    }));
+  if (!isGoogleCloudReady() || !ownerId || ownerId === "guest_user") {
+    return readLocalProjects();
   }
 
-  const q = query(collection(db, "projects"), where("ownerId", "==", ownerId));
+  const uid = auth.currentUser.uid;
+  const q = query(collection(db, "projects"), where("ownerId", "==", uid), limit(50));
   try {
     const querySnapshot = await getDocs(q);
     const projects: ProjectData[] = [];
-    querySnapshot.forEach((doc) => {
-      projects.push({ id: doc.id, ...doc.data() } as ProjectData);
+    querySnapshot.forEach((docSnap) => {
+      projects.push({ id: docSnap.id, ...docSnap.data() } as ProjectData);
     });
-    // Cache to localStorage
-    try {
-      if (projects.length > 0) {
-        localStorage.setItem("allvatronics_projects", JSON.stringify(projects));
-      }
-    } catch(e) {}
+    projects.sort((a, b) => {
+      const ta = a.updateAt?.toDate ? a.updateAt.toDate().getTime() : 0;
+      const tb = b.updateAt?.toDate ? b.updateAt.toDate().getTime() : 0;
+      return tb - ta;
+    });
     return projects;
   } catch (error) {
     console.warn("Firestore getProjects error, checking local storage fallback:", error);
-    try {
-      const lsData = localStorage.getItem("allvatronics_projects");
-      const localProjects = lsData && lsData !== "undefined" ? JSON.parse(lsData) : [];
-      if (localProjects.length > 0) {
-        return localProjects.map((p: any) => ({
-          ...p,
-          updateAt: {
-            toDate: () => new Date(p.updateAt?.toDate ? new Date() : p.updateAt || p.updatedAt || new Date()),
-          },
-        }));
-      }
-    } catch (e) {}
+    const localProjects = readLocalProjects();
+    if (localProjects.length > 0) return localProjects;
     handleFirestoreError(error, OperationType.LIST, "projects");
     return [];
   }
 };
 
 export const deleteProject = async (projectId: string) => {
-  if (isRemixed || !auth?.currentUser) {
+  // Remove from local cache regardless
+  try {
     const lsData = localStorage.getItem("allvatronics_projects");
     let projects = lsData && lsData !== "undefined" ? JSON.parse(lsData) : [];
     projects = projects.filter((x: any) => x.id !== projectId);
     localStorage.setItem("allvatronics_projects", JSON.stringify(projects));
+  } catch {}
+
+  if (!isGoogleCloudReady()) {
     return;
   }
 
