@@ -202,6 +202,10 @@ function normalizeSubShape(sub: any): any | null {
   if (sub.roughness !== undefined) out.roughness = clamp(Number(sub.roughness) || 0.4, 0.04, 1);
   if (sub.clearcoat !== undefined) out.clearcoat = clamp(Number(sub.clearcoat) || 0, 0, 1);
   if (sub.clearcoatRoughness !== undefined) out.clearcoatRoughness = clamp(Number(sub.clearcoatRoughness) || 0.15, 0.04, 1);
+  if (sub.ior !== undefined) out.ior = clamp(Number(sub.ior) || 1.45, 1.0, 2.33);
+  if (sub.reflectivity !== undefined) out.reflectivity = clamp(Number(sub.reflectivity) || 0.6, 0, 1);
+  if (sub.envMapIntensity !== undefined) out.envMapIntensity = clamp(Number(sub.envMapIntensity) || 1.2, 0.2, 3);
+  if (sub.sheen !== undefined) out.sheen = clamp(Number(sub.sheen) || 0, 0, 1);
   if (sub.opacity !== undefined) {
     out.opacity = clamp(Number(sub.opacity) || 1, 0.08, 1);
     if (out.opacity < 1) out.transparent = true;
@@ -342,7 +346,11 @@ export function normalizeBuild3DParts(
         metalness,
         roughness,
         clearcoat,
-        clearcoatRoughness: clamp(Number(p.clearcoatRoughness ?? 0.12), 0.04, 1),
+        clearcoatRoughness: clamp(Number(p.clearcoatRoughness ?? 0.1), 0.04, 1),
+        ior: clamp(Number(p.ior ?? (transparent ? 1.52 : 1.45)), 1.0, 2.33),
+        reflectivity: clamp(Number(p.reflectivity ?? (clearcoat > 0.5 ? 0.95 : 0.65)), 0, 1),
+        envMapIntensity: clamp(Number(p.envMapIntensity ?? (metalness > 0.5 ? 1.45 : 1.15)), 0.2, 3),
+        sheen: clamp(Number(p.sheen ?? 0), 0, 1),
         opacity,
         transparent,
         position: pos,

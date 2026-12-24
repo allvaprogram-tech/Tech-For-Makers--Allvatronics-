@@ -2079,6 +2079,10 @@ function PartMesh({
   transparent = false,
   clearcoat = 0,
   clearcoatRoughness = 0.15,
+  ior = 1.5,
+  reflectivity = 0.7,
+  envMapIntensity = 1.25,
+  sheen = 0,
   selectedPart,
   isActive,
   onSelectPart,
@@ -2233,21 +2237,21 @@ function PartMesh({
                 rotation={sub.rotation || [0, 0, 0]}
               >
                 {sub.type === "cylinder" ? (
-                  <cylinderGeometry args={sub.args || [1, 1, 1, 32]} />
+                  <cylinderGeometry args={sub.args ? [sub.args[0], sub.args[1], sub.args[2], Math.max(48, sub.args[3] || 48)] : [1, 1, 1, 48]} />
                 ) : sub.type === "sphere" ? (
-                  <sphereGeometry args={sub.args || [1, 32, 32]} />
+                  <sphereGeometry args={sub.args ? [sub.args[0], Math.max(48, sub.args[1] || 48), Math.max(36, sub.args[2] || 36)] : [1, 48, 36]} />
                 ) : sub.type === "torus" ? (
-                  <torusGeometry args={sub.args || [1, 0.35, 16, 32]} />
+                  <torusGeometry args={sub.args ? [sub.args[0], sub.args[1], Math.max(24, sub.args[2] || 24), Math.max(64, sub.args[3] || 64)] : [1, 0.35, 24, 64]} />
                 ) : sub.type === "curved_hook" || sub.type === "bent_tube" ? (
                   <CurvedHookGeometry sx={sub.args?.[0] ?? 0.65} sy={sub.args?.[1] ?? 3.2} sz={sub.args?.[2] ?? 4.4} />
                 ) : sub.type === "elbow_90" ? (
-                  <torusGeometry args={[sub.args?.[0] || 2, sub.args?.[1] || 0.4, 16, 32, Math.PI * 0.5]} />
+                  <torusGeometry args={[sub.args?.[0] || 2, sub.args?.[1] || 0.4, 24, 48, Math.PI * 0.5]} />
                 ) : sub.type === "elbow_45" ? (
-                  <torusGeometry args={[sub.args?.[0] || 2, sub.args?.[1] || 0.4, 16, 32, Math.PI * 0.25]} />
+                  <torusGeometry args={[sub.args?.[0] || 2, sub.args?.[1] || 0.4, 24, 48, Math.PI * 0.25]} />
                 ) : sub.type === "u_bend" ? (
-                  <torusGeometry args={[sub.args?.[0] || 2, sub.args?.[1] || 0.4, 16, 32, Math.PI]} />
+                  <torusGeometry args={[sub.args?.[0] || 2, sub.args?.[1] || 0.4, 24, 48, Math.PI]} />
                 ) : sub.type === "s_bend" ? (
-                  <tubeGeometry args={[new THREE.CatmullRomCurve3([new THREE.Vector3(-1.5, -1, 0), new THREE.Vector3(-0.5, -0.2, 0.2), new THREE.Vector3(0.5, 0.2, -0.2), new THREE.Vector3(1.5, 1, 0)]), 32, sub.args?.[0] || 0.35, 16, false]} />
+                  <tubeGeometry args={[new THREE.CatmullRomCurve3([new THREE.Vector3(-1.5, -1, 0), new THREE.Vector3(-0.5, -0.2, 0.2), new THREE.Vector3(0.5, 0.2, -0.2), new THREE.Vector3(1.5, 1, 0)]), 48, sub.args?.[0] || 0.35, 24, false]} />
                 ) : sub.type === "curved_panel" ? (
                   <CurvedPanelGeometry sx={sub.args?.[0] ?? 5} sy={sub.args?.[1] ?? 1.0} sz={sub.args?.[2] ?? 4} archHeight={sub.archHeight} wrapDepth={sub.wrapDepth} taperTop={sub.taperTop} />
                 ) : sub.type === "curved_glass" ? (
@@ -2265,13 +2269,13 @@ function PartMesh({
                 ) : sub.type === "wedge" ? (
                   <cylinderGeometry args={[sub.args?.[0] || 2, sub.args?.[0] || 2, sub.args?.[1] || 2, 3]} />
                 ) : sub.type === "hemisphere" ? (
-                  <sphereGeometry args={[sub.args?.[0] || 1, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2]} />
+                  <sphereGeometry args={[sub.args?.[0] || 1, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2]} />
                 ) : sub.type === "cone" ? (
-                  <coneGeometry args={sub.args || [1, 2, 32]} />
+                  <coneGeometry args={sub.args ? [sub.args[0], sub.args[1], Math.max(48, sub.args[2] || 48)] : [1, 2, 48]} />
                 ) : sub.type === "capsule" ? (
-                  <capsuleGeometry args={sub.args || [0.5, 1, 4, 16]} />
+                  <capsuleGeometry args={sub.args ? [sub.args[0], sub.args[1], 8, Math.max(32, sub.args[3] || 32)] : [0.5, 1, 8, 32]} />
                 ) : sub.type === "ring" ? (
-                  <ringGeometry args={sub.args || [0.5, 1, 32]} />
+                  <ringGeometry args={sub.args ? [sub.args[0], sub.args[1], Math.max(48, sub.args[2] || 48)] : [0.5, 1, 48]} />
                 ) : (
                   <boxGeometry args={sub.args || [1, 1, 1]} />
                 )}
@@ -2282,7 +2286,12 @@ function PartMesh({
                   roughness={sub.roughness ?? roughness}
                   metalness={sub.metalness ?? metalness}
                   clearcoat={sub.clearcoat ?? (sub.metalness > 0.5 ? 1 : 0)}
-                  clearcoatRoughness={sub.clearcoatRoughness ?? 0.2}
+                  clearcoatRoughness={sub.clearcoatRoughness ?? clearcoatRoughness}
+                  ior={sub.ior ?? ior}
+                  reflectivity={sub.reflectivity ?? reflectivity}
+                  envMapIntensity={sub.envMapIntensity ?? envMapIntensity}
+                  sheen={sub.sheen ?? sheen}
+                  sheenRoughness={0.4}
                   emissive={highlightColor || sub.emissive || "#000000"}
                   emissiveIntensity={highlightColor ? 0.6 : (sub.emissiveIntensity ?? (sub.emissive && sub.emissive !== "#000000" ? 1.5 : 0))}
                   side={THREE.DoubleSide}
@@ -2300,7 +2309,7 @@ function PartMesh({
         ) : (
           <mesh castShadow receiveShadow>
             {shapeType === "cylinder" ? (
-              <cylinderGeometry args={[scale[0] / 2, scale[0] / 2, scale[1], 32]} />
+              <cylinderGeometry args={[scale[0] / 2, scale[0] / 2, scale[1], 48]} />
             ) : shapeType === "rounded_box" ? (
               <RoundedBoxGeometry sx={scale[0]} sy={scale[1]} sz={scale[2]} bevelRadius={bevelRadius} />
             ) : shapeType === "lathe" ? (
@@ -2308,33 +2317,33 @@ function PartMesh({
             ) : shapeType === "tube_curve" ? (
               <TubeCurvePartGeometry curvePoints={curvePoints} tubeRadius={tubeRadius} closed={closed} />
             ) : shapeType === "sphere" ? (
-              <sphereGeometry args={[scale[0] / 2, 32, 32]} />
+              <sphereGeometry args={[scale[0] / 2, 48, 36]} />
             ) : shapeType === "plane" ? (
               <boxGeometry args={[scale[0], 0.5, scale[2]]} />
             ) : shapeType === "cone" ? (
-              <coneGeometry args={[scale[0] / 2, scale[1], 32]} />
+              <coneGeometry args={[scale[0] / 2, scale[1], 48]} />
             ) : shapeType === "torus" ? (
-              <torusGeometry args={[scale[0] / 2, scale[0] / 6, 16, 100]} />
+              <torusGeometry args={[scale[0] / 2, scale[0] / 6, 24, 96]} />
             ) : shapeType === "pyramid" ? (
               <coneGeometry args={[scale[0] / 2, scale[1], 4]} />
             ) : shapeType === "prism" ? (
               <cylinderGeometry args={[scale[0] / 2, scale[0] / 2, scale[1], 3]} />
             ) : shapeType === "capsule" ? (
-              <capsuleGeometry args={[scale[0] / 2, Math.max(0.1, scale[1] - scale[0]), 4, 32]} />
+              <capsuleGeometry args={[scale[0] / 2, Math.max(0.1, scale[1] - scale[0]), 8, 32]} />
             ) : shapeType === "ring" ? (
-              <ringGeometry args={[scale[0] / 3, scale[0] / 2, 32]} />
+              <ringGeometry args={[scale[0] / 3, scale[0] / 2, 48]} />
             ) : shapeType === "curved_hook" || shapeType === "bent_tube" ? (
               <CurvedHookGeometry sx={scale[0]} sy={scale[1]} sz={scale[2]} />
             ) : shapeType === "elbow_90" ? (
-              <torusGeometry args={[scale[0] / 2, Math.max(0.12, Math.min(scale[0], scale[1]) / 3.5), 16, 32, Math.PI * 0.5]} />
+              <torusGeometry args={[scale[0] / 2, Math.max(0.12, Math.min(scale[0], scale[1]) / 3.5), 24, 48, Math.PI * 0.5]} />
             ) : shapeType === "elbow_45" ? (
-              <torusGeometry args={[scale[0] / 2, Math.max(0.12, Math.min(scale[0], scale[1]) / 3.5), 16, 32, Math.PI * 0.25]} />
+              <torusGeometry args={[scale[0] / 2, Math.max(0.12, Math.min(scale[0], scale[1]) / 3.5), 24, 48, Math.PI * 0.25]} />
             ) : shapeType === "u_bend" ? (
-              <torusGeometry args={[scale[0] / 2, Math.max(0.12, Math.min(scale[0], scale[1]) / 3.5), 16, 32, Math.PI]} />
+              <torusGeometry args={[scale[0] / 2, Math.max(0.12, Math.min(scale[0], scale[1]) / 3.5), 24, 48, Math.PI]} />
             ) : shapeType === "s_bend" ? (
-              <tubeGeometry args={[new THREE.CatmullRomCurve3([new THREE.Vector3(-scale[0]/2, -scale[1]/2, 0), new THREE.Vector3(-scale[0]/6, -scale[1]/6, scale[2]/6), new THREE.Vector3(scale[0]/6, scale[1]/6, -scale[2]/6), new THREE.Vector3(scale[0]/2, scale[1]/2, 0)]), 32, Math.max(0.12, scale[1]/4), 16, false]} />
+              <tubeGeometry args={[new THREE.CatmullRomCurve3([new THREE.Vector3(-scale[0]/2, -scale[1]/2, 0), new THREE.Vector3(-scale[0]/6, -scale[1]/6, scale[2]/6), new THREE.Vector3(scale[0]/6, scale[1]/6, -scale[2]/6), new THREE.Vector3(scale[0]/2, scale[1]/2, 0)]), 48, Math.max(0.12, scale[1]/4), 24, false]} />
             ) : shapeType === "curved_line" ? (
-              <tubeGeometry args={[new THREE.CatmullRomCurve3([new THREE.Vector3(-scale[0]/2, -scale[1]/4, 0), new THREE.Vector3(0, scale[1]/2, scale[2]/4), new THREE.Vector3(scale[0]/2, -scale[1]/4, 0)]), 32, Math.max(0.1, scale[0]/10), 16, false]} />
+              <tubeGeometry args={[new THREE.CatmullRomCurve3([new THREE.Vector3(-scale[0]/2, -scale[1]/4, 0), new THREE.Vector3(0, scale[1]/2, scale[2]/4), new THREE.Vector3(scale[0]/2, -scale[1]/4, 0)]), 48, Math.max(0.1, scale[0]/10), 24, false]} />
             ) : shapeType === "curved_panel" ? (
               <CurvedPanelGeometry sx={scale[0]} sy={scale[1]} sz={scale[2]} archHeight={archHeight} wrapDepth={wrapDepth} taperTop={taperTop} />
             ) : shapeType === "curved_glass" ? (
@@ -2356,7 +2365,7 @@ function PartMesh({
             ) : shapeType === "torusKnot" ? (
               <torusKnotGeometry args={[scale[0] / 3, scale[0] / 10, 100, 16]} />
             ) : shapeType === "hemisphere" ? (
-              <sphereGeometry args={[scale[0] / 2, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2]} />
+              <sphereGeometry args={[scale[0] / 2, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2]} />
             ) : (
               <boxGeometry args={scale} />
             )}
@@ -2368,15 +2377,20 @@ function PartMesh({
               metalness={metalness}
               clearcoat={clearcoat || (metalness > 0.5 ? 1 : 0)}
               clearcoatRoughness={clearcoatRoughness}
+              ior={ior}
+              reflectivity={reflectivity}
+              envMapIntensity={envMapIntensity}
+              sheen={sheen}
+              sheenRoughness={0.4}
               emissive={highlightColor || emissive || "#000000"}
               emissiveIntensity={highlightColor ? 0.55 : (emissiveIntensity || (emissive && emissive !== "#000000" ? 1.5 : 0))}
               side={THREE.DoubleSide}
             />
-            {(!transparent && opacity >= 0.9 && (!emissive || emissive === "#000000") && (isSelected || highlightColor || (shapeType !== "rounded_box" && shapeType !== "lathe" && shapeType !== "tube_curve" && shapeType !== "curved_panel" && shapeType !== "curved_bumper" && shapeType !== "curved_glass"))) && (
+            {(isSelected || highlightColor) && (
               <Edges
-                scale={1}
-                threshold={30}
-                color={highlightColor || (isSelected ? "#38bdf8" : "#1e293b")}
+                scale={1.005}
+                threshold={20}
+                color={highlightColor || "#38bdf8"}
               />
             )}
           </mesh>
@@ -3777,7 +3791,7 @@ export function AllvaCreator({ onExit }: { onExit?: () => void } = {}) {
                   />
                 </div>
               )}
-              <Canvas shadows
+              <Canvas shadows dpr={[1, 2]}
                 camera={{ position: [50, 40, 50], fov: 45 }}
                 gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.15 }}
                 className={
@@ -3787,11 +3801,12 @@ export function AllvaCreator({ onExit }: { onExit?: () => void } = {}) {
                 }
               >
                 <color attach="background" args={[studioTheme === "light" ? "#f8fafc" : "#0d0d12"]} />
-                <ambientLight intensity={studioTheme === "light" ? 0.65 : 0.4} />
+                <ambientLight intensity={studioTheme === "light" ? 0.65 : 0.35} />
+                <hemisphereLight args={[studioTheme === "light" ? "#ffffff" : "#cbd5e1", studioTheme === "light" ? "#cbd5e1" : "#0f172a", studioTheme === "light" ? 0.5 : 0.45]} />
                 {/* Key Studio Light */}
                 <directionalLight 
                   position={[25, 45, 25]} 
-                  intensity={1.5} 
+                  intensity={1.6} 
                   castShadow 
                   shadow-mapSize={[2048, 2048]} 
                   shadow-camera-far={120} 
@@ -3802,14 +3817,15 @@ export function AllvaCreator({ onExit }: { onExit?: () => void } = {}) {
                   shadow-bias={-0.0001}
                 />
                 {/* Rim / Edge Light for ultra-realistic metallic and glass edge highlights */}
-                <directionalLight position={[-25, 20, -25]} intensity={0.7} color="#93c5fd" />
+                <directionalLight position={[-25, 20, -25]} intensity={0.85} color="#93c5fd" />
                 {/* Soft Fill Light */}
-                <pointLight position={[-15, 12, 15]} intensity={0.4} color="#fde68a" />
-                <Environment resolution={256} frames={1}>
-                  <Lightformer form="rect" intensity={2.2} position={[0, 12, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[20, 20, 1]} color="#ffffff" />
-                  <Lightformer form="rect" intensity={1.8} position={[12, 5, 10]} rotation={[0, -Math.PI / 4, 0]} scale={[10, 8, 1]} color="#fff7ed" />
-                  <Lightformer form="rect" intensity={1.4} position={[-12, 4, -10]} rotation={[0, (3 * Math.PI) / 4, 0]} scale={[12, 8, 1]} color="#bae6fd" />
-                  <Lightformer form="ring" intensity={0.8} position={[0, -8, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[24, 24, 1]} color="#475569" />
+                <pointLight position={[-15, 12, 15]} intensity={0.45} color="#fde68a" />
+                <Environment resolution={512} frames={1}>
+                  <Lightformer form="rect" intensity={2.4} position={[0, 14, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[24, 24, 1]} color="#ffffff" />
+                  <Lightformer form="rect" intensity={2.0} position={[14, 6, 12]} rotation={[0, -Math.PI / 4, 0]} scale={[12, 10, 1]} color="#fff7ed" />
+                  <Lightformer form="rect" intensity={1.6} position={[-14, 5, -12]} rotation={[0, (3 * Math.PI) / 4, 0]} scale={[14, 10, 1]} color="#bae6fd" />
+                  <Lightformer form="rect" intensity={1.2} position={[0, 4, -16]} rotation={[0, 0, 0]} scale={[20, 6, 1]} color="#e0f2fe" />
+                  <Lightformer form="ring" intensity={0.9} position={[0, -8, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[26, 26, 1]} color="#475569" />
                 </Environment>
                 <ContactShadows resolution={1024} scale={200} blur={2.2} opacity={studioTheme === "light" ? 0.35 : 0.75} far={25} color="#000000" position={[0, -0.1, 0]} />
 
@@ -3885,6 +3901,10 @@ export function AllvaCreator({ onExit }: { onExit?: () => void } = {}) {
                       transparent={part.transparent}
                       clearcoat={part.clearcoat}
                       clearcoatRoughness={part.clearcoatRoughness}
+                      ior={(part as any).ior}
+                      reflectivity={(part as any).reflectivity}
+                      envMapIntensity={(part as any).envMapIntensity}
+                      sheen={(part as any).sheen}
                       selectedPart={selectedPart}
                       isActive={activeSimulation}
                       onSelectPart={() => handleSelectPart(part)}

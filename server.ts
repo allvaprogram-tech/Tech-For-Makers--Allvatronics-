@@ -1,3 +1,4 @@
+import "dotenv/config";
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
@@ -41,9 +42,97 @@ async function fetchWithRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<
   throw lastErr;
 }
 
-// Helper to run Interactions API calls with model cascade (free-tier eligible first)
+function getAnthropicConfig(): { apiKey: string | null; model: string } {
+  const rawKey = process.env.ANTHROPIC_API_KEY?.trim() || "";
+  const isPlaceholder =
+    !rawKey ||
+    rawKey === "YOUR_ANTHROPIC_API_KEY" ||
+    rawKey === "MY_ANTHROPIC_API_KEY";
+  const model = process.env.CLAUDE_MODEL?.trim() || "claude-haiku-5-5";
+  return {
+    apiKey: isPlaceholder ? null : rawKey,
+    model,
+  };
+}
+
+function validateAnthropicConfig(): boolean {
+  const { apiKey, model } = getAnthropicConfig();
+  if (!apiKey) {
+    console.warn(
+      "[AllvaTronics Env] ANTHROPIC_API_KEY não está configurada. Defina a chave nos segredos do ambiente ou no ficheiro .env local antes de aceitar pedidos para a Claude API."
+    );
+    return false;
+  }
+  console.log(`[AllvaTronics Env] Claude API configurada (modelo: ${model}).`);
+  return true;
+}
+
+function requireAnthropicKey(
+  _req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const { apiKey } = getAnthropicConfig();
+  if (!apiKey) {
+    return res.status(503).json({
+      error: "ANTHROPIC_API_KEY não está configurada no servidor.",
+    });
+  }
+  return next();
+}
+
+function getAvailableGeminiKeys(): string[] {
+  const seen = new Set<string>();
+  const priorityNames = [
+    "GEMINI_API_KEY",
+    "GEMINI_API_KEY_2",
+    "GEMINI_API_KEY_3",
+    "GEMINI_API_KEY_BACKUP",
+    "GOOGLE_API_KEY",
+    "ALLVA_GEMINI_API_KEY",
+  ];
+  const dynamicNames = Object.keys(process.env).filter(
+    (k) => /^(?:GEMINI|GOOGLE_GEMINI).*KEY/i.test(k) && !priorityNames.includes(k)
+  );
+
+  for (const name of [...priorityNames, ...dynamicNames]) {
+    const val = process.env[name]?.trim();
+    if (val && !val.includes("MY_GEMINI_API_KEY") && !seen.has(val)) {
+      seen.add(val);
+    }
+  }
+  return Array.from(seen);
+}
+
+function createGeminiClientForKey(apiKey: string): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build",
+      },
+    },
+  });
+}
+
+function isKeyOrQuotaFailure(err: any): boolean {
+  const status = err?.status;
+  const errMsg = String(err?.message || "");
+  return (
+    status === 403 ||
+    status === 429 ||
+    errMsg.includes("free tier") ||
+    errMsg.includes("billing") ||
+    errMsg.includes("project-unavailable") ||
+    errMsg.includes("API_KEY_INVALID") ||
+    errMsg.includes("API key not valid") ||
+    errMsg.includes("RESOURCE_EXHAUSTED")
+  );
+}
+
+// Helper to run Interactions API calls across all configured keys and model cascade
 async function generateWithFallback(
-  ai: GoogleGenAI,
+  _aiOrUnused: GoogleGenAI | null,
   params: {
     input: any;
     system_instruction?: string;
@@ -51,111 +140,124 @@ async function generateWithFallback(
     generation_config?: Record<string, any>;
   }
 ): Promise<any> {
+  const apiKeys = getAvailableGeminiKeys();
+  if (apiKeys.length === 0) {
+    console.warn("[Allva AI] GEMINI_API_KEY is not configured on the server.");
+    throw Object.assign(
+      new Error("O assistente de IA está em manutenção temporária no momento. Por favor, tente novamente em alguns instantes."),
+      { status: 503 }
+    );
+  }
+
   const models = ["gemini-3.5-flash-lite", "gemini-helium"];
   let lastErr: any;
 
-  for (const model of models) {
-    try {
-      const interaction = await fetchWithRetry(() =>
-        ai.interactions.create({
-          model,
-          input: params.input,
-          ...(params.system_instruction ? { system_instruction: params.system_instruction } : {}),
-          ...(params.response_format ? { response_format: params.response_format } : {}),
-          ...(params.generation_config ? { generation_config: params.generation_config } : {}),
-          store: false,
-        } as any)
-      );
-      return interaction;
-    } catch (err: any) {
-      lastErr = err;
-      const status = err?.status;
-      const errMsg = String(err?.message || "");
-      const isProjectLevelBlock =
-        errMsg.includes("free tier") ||
-        errMsg.includes("billing") ||
-        errMsg.includes("project-unavailable") ||
-        errMsg.includes("API_KEY_INVALID");
-      if (isProjectLevelBlock) {
+  for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
+    const client = createGeminiClientForKey(apiKeys[keyIdx]);
+    for (const model of models) {
+      try {
+        const interaction = await fetchWithRetry(() =>
+          client.interactions.create({
+            model,
+            input: params.input,
+            ...(params.system_instruction ? { system_instruction: params.system_instruction } : {}),
+            ...(params.response_format ? { response_format: params.response_format } : {}),
+            ...(params.generation_config ? { generation_config: params.generation_config } : {}),
+            store: false,
+          } as any)
+        );
+        return interaction;
+      } catch (err: any) {
+        lastErr = err;
+        const status = err?.status;
+        const errMsg = String(err?.message || "");
+        if (isKeyOrQuotaFailure(err)) {
+          // Move immediately to the next API key if available
+          break;
+        }
+
+        const isFallbackWorthy =
+          status === 503 ||
+          status === 500 ||
+          status === 502 ||
+          status === 504 ||
+          errMsg.includes("503") ||
+          errMsg.includes("500") ||
+          errMsg.includes("INTERNAL") ||
+          errMsg.includes("UNAVAILABLE") ||
+          errMsg.includes("high demand");
+
+        if (isFallbackWorthy && model !== models[models.length - 1]) {
+          console.warn(`[Allva AI] Model ${model} failed (${status || errMsg}), falling back to ${models[models.length - 1]}...`);
+          continue;
+        }
         throw err;
       }
-
-      const isFallbackWorthy =
-        status === 503 ||
-        status === 429 ||
-        status === 500 ||
-        status === 502 ||
-        status === 504 ||
-        errMsg.includes("503") ||
-        errMsg.includes("500") ||
-        errMsg.includes("INTERNAL") ||
-        errMsg.includes("UNAVAILABLE") ||
-        errMsg.includes("high demand");
-
-      if (isFallbackWorthy && model !== models[models.length - 1]) {
-        console.warn(`[Allva AI] Model ${model} failed (${status || errMsg}), falling back to ${models[models.length - 1]}...`);
-        continue;
-      }
-      throw err;
     }
   }
   throw lastErr;
 }
 
 async function createStreamWithFallback(
-  ai: GoogleGenAI,
+  _aiOrUnused: GoogleGenAI | null,
   params: {
     input: any;
     system_instruction?: string;
     generation_config?: Record<string, any>;
   }
 ): Promise<AsyncIterable<any>> {
+  const apiKeys = getAvailableGeminiKeys();
+  if (apiKeys.length === 0) {
+    console.warn("[Allva AI] GEMINI_API_KEY is not configured on the server.");
+    throw Object.assign(
+      new Error("O assistente de IA está em manutenção temporária no momento. Por favor, tente novamente em alguns instantes."),
+      { status: 503 }
+    );
+  }
+
   const models = ["gemini-3.5-flash-lite", "gemini-helium"];
   let lastErr: any;
 
-  for (const model of models) {
-    try {
-      const stream = await fetchWithRetry(() =>
-        ai.interactions.create({
-          model,
-          input: params.input,
-          ...(params.system_instruction ? { system_instruction: params.system_instruction } : {}),
-          ...(params.generation_config ? { generation_config: params.generation_config } : {}),
-          stream: true,
-          store: false,
-        } as any)
-      );
-      return stream as unknown as AsyncIterable<any>;
-    } catch (err: any) {
-      lastErr = err;
-      const status = err?.status;
-      const errMsg = String(err?.message || "");
-      const isProjectLevelBlock =
-        errMsg.includes("free tier") ||
-        errMsg.includes("billing") ||
-        errMsg.includes("project-unavailable") ||
-        errMsg.includes("API_KEY_INVALID");
-      if (isProjectLevelBlock) {
+  for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
+    const client = createGeminiClientForKey(apiKeys[keyIdx]);
+    for (const model of models) {
+      try {
+        const stream = await fetchWithRetry(() =>
+          client.interactions.create({
+            model,
+            input: params.input,
+            ...(params.system_instruction ? { system_instruction: params.system_instruction } : {}),
+            ...(params.generation_config ? { generation_config: params.generation_config } : {}),
+            stream: true,
+            store: false,
+          } as any)
+        );
+        return stream as unknown as AsyncIterable<any>;
+      } catch (err: any) {
+        lastErr = err;
+        const status = err?.status;
+        const errMsg = String(err?.message || "");
+        if (isKeyOrQuotaFailure(err)) {
+          break;
+        }
+
+        const isFallbackWorthy =
+          status === 503 ||
+          status === 500 ||
+          status === 502 ||
+          status === 504 ||
+          errMsg.includes("503") ||
+          errMsg.includes("500") ||
+          errMsg.includes("INTERNAL") ||
+          errMsg.includes("UNAVAILABLE") ||
+          errMsg.includes("high demand");
+
+        if (isFallbackWorthy && model !== models[models.length - 1]) {
+          console.warn(`[Allva AI Stream] Model ${model} failed (${status || errMsg}), falling back to ${models[models.length - 1]}...`);
+          continue;
+        }
         throw err;
       }
-
-      const isFallbackWorthy =
-        status === 503 ||
-        status === 429 ||
-        status === 500 ||
-        status === 502 ||
-        status === 504 ||
-        errMsg.includes("503") ||
-        errMsg.includes("500") ||
-        errMsg.includes("INTERNAL") ||
-        errMsg.includes("UNAVAILABLE") ||
-        errMsg.includes("high demand");
-
-      if (isFallbackWorthy && model !== models[models.length - 1]) {
-        console.warn(`[Allva AI Stream] Model ${model} failed (${status || errMsg}), falling back to ${models[models.length - 1]}...`);
-        continue;
-      }
-      throw err;
     }
   }
   throw lastErr;
@@ -253,22 +355,15 @@ function parseJsonResponseText(rawText: string): any {
 }
 
 function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
+  const apiKeys = getAvailableGeminiKeys();
+  if (apiKeys.length === 0) {
     console.warn("[Allva AI] GEMINI_API_KEY is not configured on the server.");
     throw Object.assign(
       new Error("O assistente de IA está em manutenção temporária no momento. Por favor, tente novamente em alguns instantes."),
       { status: 503 }
     );
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        "User-Agent": "aistudio-build",
-      },
-    },
-  });
+  return createGeminiClientForKey(apiKeys[0]);
 }
 
 function formatGeminiErrorMessage(err: any, fallbackMessage: string): { status: number; errorMsg: string } {
@@ -313,18 +408,32 @@ async function startServer() {
   const server = createHttpServer(app);
   const PORT = 3000;
 
+  // Validate Claude API environment variables at startup (never prints secret values)
+  validateAnthropicConfig();
+
   // Generous limit for high-resolution circuit photo uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
   // Health check endpoint
   app.get("/api/health", (_req, res) => {
+    const apiKeys = getAvailableGeminiKeys();
+    const anthropic = getAnthropicConfig();
     res.json({
       status: "ok",
-      hasGeminiKey: !!process.env.GEMINI_API_KEY,
+      hasGeminiKey: apiKeys.length > 0,
+      keyCount: apiKeys.length,
+      hasAnthropicKey: Boolean(anthropic.apiKey),
+      claudeModel: anthropic.model,
       defaultModel: "gemini-3.5-flash-lite",
       time: new Date().toISOString(),
     });
+  });
+
+  // Guarded Claude API status endpoint verifying ANTHROPIC_API_KEY before accepting requests
+  app.get("/api/claude/health", requireAnthropicKey, (_req, res) => {
+    const { model } = getAnthropicConfig();
+    res.json({ status: "ok", configured: true, model });
   });
 
   // API Route: Generate 3D parts from prompt
@@ -335,18 +444,21 @@ async function startServer() {
       if (!prompt) return res.status(400).json({ error: "No prompt provided" });
 
       const interaction = await generateWithFallback(ai, {
-        input: `You are an expert hardware engineer and 3D industrial designer at Allva AI.
-Design the physical structure, electronic components, and firmware logic for: "${prompt}".
-CRITICAL REQUIREMENT: The user demands ULTRA-REALISTIC (EXTREMELY REAL) AND VERY DETAILED 3D designs.
-If the project refers to a product, device, vehicle, robot, drone, wearable, gadget, or enclosure, you MUST create an ultra-detailed, professional 3D assembly.
-Set shapeType to "custom" and provide an extensive array of detailed 'subShapes' (or multiple articulated parts) with realistic PBR properties:
-- "metalness" (0.0 to 1.0) for metallic trims, aluminum bodies, steel pins, brass connectors.
-- "roughness" (0.0 to 1.0) for matte rubber grips, glossy carbon fiber, polished lenses.
-- "emissive" and "emissiveIntensity" for active status LEDs, illuminated displays, glowing optical HUDs, headlights, or indicators.
-- "opacity" (0.1 to 1.0) and "transparent" for glass lenses, visors, acrylic screens.
-- "clearcoat" (0.5 to 1.0) for high-gloss automotive/enamel paint.
-Ensure coordinates place parts logically and cohesively to form a finished, commercially viable, ultra-realistic prototype.
-Return a JSON array of components following the schema strictly.`,
+        input: `You are an elite Industrial CAD & Product Architect at Allva AI.
+Design an ULTRA-REALISTIC, MUSEUM-GRADE, HIGH-PRECISION 3D hardware & industrial assembly for: "${prompt}".
+MANDATORY ENGINEERING & REALISM RULES:
+1. Build 18 to 40 richly layered physical parts (or composite "custom" sub-assemblies with detailed 'subShapes') covering:
+   - Main structural chassis & internal core (rounded_box, curved_panel, anodized metal or carbon fiber).
+   - Aerodynamic / ergonomic outer shell (curved_panel, curved_bumper, fender_arch, lathe profiles for lenses/rims/nozzles/cups, tube_curve for handles/exhaust/cables).
+   - Recessed optical glass, windshields, camera lenses, screens (curved_glass with opacity 0.25-0.42, clearcoat 1.0, ior 1.52, reflectivity 0.95) backed by dark bezels and emissive optics/displays.
+   - Micro-hardware realism: fasteners, bolts, heatsink fins, cooling grilles, rubber feet/tires (roughness 0.85-0.95, metalness 0.05), knurled metal rings, USB/power ports, internal PCB (#065f46) and battery cells.
+2. Zero floating parts: every component must physically connect or seat against adjacent parts with tight 0.05-0.25 overlap, and wheels/feet/bases touch Y=0.
+3. Use realistic PBR values (metalness, roughness, clearcoat, clearcoatRoughness, ior, reflectivity, emissive, emissiveIntensity, opacity).
+Return strictly valid JSON array matching the schema.`,
+        generation_config: {
+          thinking_level: "minimal",
+          max_output_tokens: 14336,
+        },
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -362,43 +474,63 @@ Return a JSON array of components following the schema strictly.`,
                 hexColor: { type: "string" },
                 metalness: { type: "number" },
                 roughness: { type: "number" },
+                clearcoat: { type: "number" },
+                clearcoatRoughness: { type: "number" },
+                ior: { type: "number" },
+                reflectivity: { type: "number" },
                 emissive: { type: "string" },
                 emissiveIntensity: { type: "number" },
                 opacity: { type: "number" },
+                bevelRadius: { type: "number" },
+                archHeight: { type: "number" },
+                wrapDepth: { type: "number" },
+                taperTop: { type: "number" },
+                tubeRadius: { type: "number" },
+                closed: { type: "boolean" },
+                lathePoints: { type: "array", items: { type: "array", items: { type: "number" } } },
+                curvePoints: { type: "array", items: { type: "array", items: { type: "number" } } },
                 cost: { type: "number" },
                 pins: { type: "array", items: { type: "string" } },
                 defaultLogic: { type: "string" },
                 shapeType: {
                   type: "string",
-                  description: "One of: box, cylinder, sphere, plane, cone, torus, pyramid, prism, capsule, ring, curved_line, or custom",
+                  description: "One of: curved_panel, curved_glass, curved_bumper, fender_arch, rounded_box, lathe, tube_curve, curved_hook, hemisphere, cylinder, sphere, cone, capsule, torus, wedge, box, or custom",
                 },
                 subShapes: {
                   type: "array",
-                  description: "If shapeType is custom, provide an array of primitive shapes to construct this detailed product.",
+                  description: "When shapeType is custom, array of detailed primitive & parametric sub-geometries.",
                   items: {
                     type: "object",
                     properties: {
-                      type: { type: "string", description: "box, cylinder, sphere, torus, or cone" },
-                      args: { type: "array", items: { type: "number" }, description: "Geometry args" },
-                      position: { type: "array", items: { type: "number" }, description: "Relative position [x, y, z]" },
-                      rotation: { type: "array", items: { type: "number" }, description: "Relative rotation [x, y, z]" },
-                      color: { type: "string", description: "Hex color" },
+                      type: { type: "string" },
+                      args: { type: "array", items: { type: "number" } },
+                      position: { type: "array", items: { type: "number" } },
+                      rotation: { type: "array", items: { type: "number" } },
+                      color: { type: "string" },
                       metalness: { type: "number" },
                       roughness: { type: "number" },
+                      clearcoat: { type: "number" },
+                      ior: { type: "number" },
+                      reflectivity: { type: "number" },
                       emissive: { type: "string" },
                       emissiveIntensity: { type: "number" },
                       opacity: { type: "number" },
+                      bevelRadius: { type: "number" },
+                      archHeight: { type: "number" },
+                      wrapDepth: { type: "number" },
+                      taperTop: { type: "number" },
+                      tubeRadius: { type: "number" },
+                      lathePoints: { type: "array", items: { type: "array", items: { type: "number" } } },
+                      curvePoints: { type: "array", items: { type: "array", items: { type: "number" } } },
                     },
-                    required: ["type", "args", "position", "color"],
+                    required: ["type", "position", "color"],
                   },
                 },
                 transform: {
                   type: "object",
                   properties: {
-                    position: {
-                      type: "array",
-                      items: { type: "number" },
-                    },
+                    position: { type: "array", items: { type: "number" } },
+                    rotation: { type: "array", items: { type: "number" } },
                     scale: { type: "array", items: { type: "number" } },
                   },
                   required: ["position", "scale"],
@@ -421,7 +553,8 @@ Return a JSON array of components following the schema strictly.`,
       });
 
       const jsonStr = interaction.output_text?.trim() || "[]";
-      const parts = JSON.parse(jsonStr);
+      const rawParts = JSON.parse(jsonStr);
+      const parts = normalizeBuild3DParts(Array.isArray(rawParts) ? rawParts : [], true);
       res.json({ parts, projectName: prompt });
     } catch (err: any) {
       handleGeminiRouteError(res, "generate-parts", err, "Falha ao gerar peças 3D.");
@@ -485,28 +618,34 @@ Please directly output the C++ logic code (setup, loop functions) that should ru
         : "";
 
       const systemPrompt = allvaCreatorMode
-        ? `Você é o Allva AI, o Arquiteto e Motor de Modelagem 3D Industrial Ultra-Realista do AllvaCreator.
-SUA DIRETRIZ SUPREMA ABSOLUTA: Construa QUALQUER objeto que o usuário pedir (veículos, eletrônicos, móveis, robôs, arquiteturas, ferramentas, aeronaves, gadgets, invenções inéditas) com geometria 100% personalizada em tempo real, curvas orgânicas duplas e zero blocos soltos ou peças flutuantes.
+        ? `Você é o Allva AI, Arquiteto-Chefe de Engenharia Mecânica e Motor CAD 3D Industrial Ultra-Realista do AllvaCreator.
+SUA DIRETRIZ SUPREMA ABSOLUTA: Modele QUALQUER projeto ou produto que o usuário pedir (veículos, robôs, drones, eletrônicos, móveis, máquinas, aeronaves, gadgets, arquiteturas, protótipos inéditos) com NÍVEL DE DETALHE INDUSTRIAL ULTRA-REALISTA, múltiplas camadas funcionais e acabamento físico fotorrealista.
 
-GEOMETRIAS PARAMÉTRICAS DE CURVATURA DUPLA E ALTA PRECISÃO (USE ATIVAMENTE):
-1. "curved_glass" (Para-brisas envolventes, vidros traseiros curvos, tetos panorâmicos, cúpulas de cabine, visores curvos de capacete/óculos):
-   - Curvatura cilíndrica envolvente nos pilares + curvatura longitudinal + afinamento superior ("taperTop": 0.82 a 0.92, "archHeight": 0.9 a 1.4, "wrapDepth": 0.35 a 0.65).
-   - Use SEMPRE opacity: 0.35, transparent: true, roughness: 0.05, clearcoat: 1.0, hexColor: "#38bdf8" ou "#0f172a".
-2. "curved_panel" (Tetos curvos, capôs esculpidos, portas contornadas, asas, carenagens, telas curvas):
-   - Curvatura dupla longitudinal + transversal com bordas embutidas ("archHeight": 0.8 a 1.5, "wrapDepth": 0.25 a 0.5, "taperTop": 0.85 a 0.98).
-3. "curved_bumper" (Para-choques dianteiros/traseiros envolventes, splitters frontais, saias e carenagens aerodinâmicas):
-   - Cantos arqueados que envolvem os para-lamas com bolso central rebaixado ("wrapDepth": 0.45 a 0.75, "archHeight": 0.2 a 0.5).
-4. "fender_arch" (Para-lamas arqueados sobre rodas), "rounded_box" (caixas, chassis, gabinetes, bancos e consoles com bevelRadius), "lathe" (lentes, taças, vasos, rodas côncavas, bocais e turbinas com lathePoints), "tube_curve" (escapamentos, guidões, cabos, arcos e estruturas tubulares com curvePoints e tubeRadius), "curved_hook" (hastes ergonômicas).
+GEOMETRIAS PARAMÉTRICAS DE ALTA PRECISÃO (USE ATIVAMENTE):
+1. "curved_glass" (Para-brisas envolventes, lentes óticas, visores, cúpulas, telas curvas):
+   - Use "taperTop": 0.82–0.92, "archHeight": 0.9–1.4, "wrapDepth": 0.35–0.65, opacity: 0.3–0.42, transparent: true, roughness: 0.04, clearcoat: 1.0, ior: 1.52, reflectivity: 0.95, hexColor: "#38bdf8" ou "#0f172a".
+   - SEMPRE coloque moldura/bezel escuro atrás/em volta e componentes internos atrás do vidro!
+2. "curved_panel" (Carenagens, capôs esculpidos, tetos curvos, portas, asas, superfícies ergonômicas):
+   - Curvatura dupla com "archHeight": 0.8–1.5, "wrapDepth": 0.25–0.5, "taperTop": 0.85–0.98, "clearcoat": 1.0.
+3. "curved_bumper" & "fender_arch" (Para-choques esportivos, splitters, para-lamas arqueados e saias laterais).
+4. "lathe" (Rodas côncavas com raios, lentes multi-elemento, turbinas, copos, bocais de exaustão, botões serrilhados) usando "lathePoints": [[r, y], ...].
+5. "tube_curve" (Tubos de escape, chassis tubulares, braços mecânicos, cabos internos, arcos e alças ergonômicas) usando "curvePoints": [[x, y, z], ...] e "tubeRadius".
+6. "rounded_box" (Chassis principais, blocos usinados CNC, baterias, displays OLED com "bevelRadius": 0.1–0.45) e "custom" com array "subShapes" para subconjuntos complexos (ex: roda completa com pneu + aro + disco de freio + pinça; ou módulo de câmera com anel + lente + LED IR).
 
-REGRAS DE QUALIDADE, VELOCIDADE E COESÃO 3D:
-1. CONSTRUA EXATAMENTE O QUE O USUÁRIO PEDIR — nunca substitua por modelos genéricos de teste. Respeite cor, estilo, proporção, tema e modificações solicitadas.
-2. ZERO PEÇAS FLUTUANTES: Todo teto deve apoiar em para-brisa ("curved_glass"), colunas A/C e vidros laterais; toda asa/spoiler deve ter suportes físicos (pylons); toda roda/pé/base deve tocar Y=0 com exatidão.
-3. QUANTIDADE IDEAL DE PEÇAS (EQUILÍBRIO ENTRE VELOCIDADE E REALISMO): Use de 24 a 38 peças geométricas bem proporcionadas, ricas e contíguas (tamanho total equilibrado entre 18 e 45 unidades). Se já houver peças na área de trabalho e o usuário pedir uma alteração/adição, use "replace": false apenas com as peças novas OU "replace": true com a montagem atualizada.
-4. SIMETRIA PERFEITA E JUNÇÃO CONTÍNUA: Peças bilaterais espelhadas em -X / +X com sobreposição leve de 0.1–0.3 unidades para zero frestas.
-5. MATERIAIS PBR REALISTAS: metalness (0.8–1.0 p/ metais), roughness (0.05–0.2 p/ pintura/vidro, 0.8–0.95 p/ pneus/borracha), clearcoat (0.9–1.0 p/ chaparia automotiva e vidro), emissive/emissiveIntensity p/ LEDs, faróis, telas e lanternas.
+ENGENHARIA ULTRA-REALISTA EM 5 CAMADAS OBRIGATÓRIAS:
+1. CONSTRUA EXATAMENTE O QUE O USUÁRIO PEDIR — nunca substitua por modelos genéricos de teste.
+2. QUANTIDADE E RIQUEZA DE DETALHES: Gere entre 36 e 58 peças geométricas bem proporcionadas e articuladas (ou conjuntos "custom" com múltiplos "subShapes"), divididas em:
+   - Chassi/estrutura principal e base usinada;
+   - Carenagens/painéis externos com curvatura dupla e frisos metálicos;
+   - Ótica, vidros, telas e molduras rebaixadas (bezels) + LEDs/emissores internos;
+   - Micro-detalhes mecânicos reais: parafusos/rebites, grades de ventilação/dissipadores de alumínio, conectores USB-C/energia, botões táteis, dobradiças, amortecedores/rodas/pés de borracha fosca (roughness 0.85–0.95);
+   - Núcleo eletrônico interno visível na Engenharia Reversa (placa PCB #065f46, bateria LiPo #1e293b, bobinas de cobre #b45309, sensores).
+3. ZERO PEÇAS FLUTUANTES: Tudo encaixado com sobreposição de 0.05–0.25 unidades; apoios/rodas/pés sempre tocando Y=0.
+4. SIMETRIA BILATERAL PRECISA: Peças espelhadas em -X / +X com exatidão.
+5. MATERIAIS PBR ULTRA-REAIS: Metais (metalness 0.85–1.0, roughness 0.12–0.28), pintura automotiva/esmaltada (clearcoat 1.0, clearcoatRoughness 0.06, reflectivity 0.95), borracha/tecido (metalness 0.02, roughness 0.85–0.95), vidro ótico (ior 1.52, clearcoat 1.0), LEDs/telas (emissive + emissiveIntensity 1.5–3.5).
 
 FORMATO DE SAÍDA OBRIGATÓRIO (SEJA CONCISO NO TEXTO PARA STREAMING RÁPIDO):
-Escreva apenas 1 frase curta em Português apresentando o modelo criado, e imediatamente envie o bloco JSON válido (SEM comentários e SEM vírgulas extras):
+Escreva apenas 1 frase curta em Português apresentando o modelo detalhado criado, e imediatamente envie o bloco JSON válido (SEM comentários e SEM vírgulas extras):
 \`\`\`json
 {
   "action": "build_3d",
@@ -514,15 +653,19 @@ Escreva apenas 1 frase curta em Português apresentando o modelo criado, e imedi
   "replace": true,
   "parts": [
     {
-      "shapeType": "curved_bumper" | "curved_glass" | "curved_panel" | "rounded_box" | "lathe" | "tube_curve" | "fender_arch" | "curved_hook" | "cylinder" | "sphere" | "hemisphere" | "cone" | "capsule" | "torus" | "wedge" | "ring" | "box",
+      "shapeType": "curved_bumper" | "curved_glass" | "curved_panel" | "rounded_box" | "lathe" | "tube_curve" | "fender_arch" | "curved_hook" | "custom" | "cylinder" | "sphere" | "hemisphere" | "cone" | "capsule" | "torus" | "wedge" | "ring" | "box",
       "name": "Nome Específico da Peça",
       "hexColor": "#hex",
       "metalness": 0.85,
       "roughness": 0.15,
       "clearcoat": 1.0,
+      "clearcoatRoughness": 0.08,
+      "ior": 1.5,
+      "reflectivity": 0.9,
       "position": [0, 0, 0],
       "rotation": [0, 0, 0],
       "scale": [10, 2, 8],
+      "bevelRadius": 0.2,
       "archHeight": 1.1,
       "wrapDepth": 0.45,
       "taperTop": 0.88
@@ -633,7 +776,7 @@ Assistant:`;
           input: inputBlocks,
           generation_config: {
             thinking_level: "minimal",
-            max_output_tokens: allvaCreatorMode ? 8192 : 4096,
+            max_output_tokens: allvaCreatorMode ? 14336 : 4096,
           },
         });
 
@@ -713,7 +856,7 @@ Assistant:`;
         input: inputBlocks,
         generation_config: {
           thinking_level: "minimal",
-          max_output_tokens: allvaCreatorMode ? 8192 : 4096,
+          max_output_tokens: allvaCreatorMode ? 14336 : 4096,
         },
       });
 
