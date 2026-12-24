@@ -1,12 +1,12 @@
 {
-  "projectId": "zesty-argon-67c1c",
-  "appId": "1:172120448688:web:71ac62d4da5a75f037e575",
-  "apiKey": "AIzaSyAZT54wlq5BzODY2Kc6OpCrlDxbYG0I8H8",
-  "authDomain": "zesty-argon-67c1c.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-allvatronicspro-0ca0a5f6-9599-4e16-9800-e77f7d2dd785",
-  "storageBucket": "zesty-argon-67c1c.firebasestorage.app",
-  "messagingSenderId": "172120448688",
+  "projectId": "allvatronics-proto",
+  "appId": "1:277473062250:web:bbcff808a3c048d68e8913",
+  "apiKey": "AIzaSyApGtRRwdTnd_h3QavZP5gY8rp0Gud-qgU",
+  "authDomain": "allvatronics-proto.firebaseapp.com",
+  "firestoreDatabaseId": "",
+  "storageBucket": "allvatronics-proto.firebasestorage.app",
+  "messagingSenderId": "277473062250",
   "measurementId": "",
-  "oAuthClientId": "172120448688-cus47mdm6isthvig72ttnbegc107c7ae.apps.googleusercontent.com",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }

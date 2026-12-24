@@ -30,6 +30,7 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  ArrowLeft,
   ArrowRight,
   Cable,
 } from "lucide-react";
@@ -43,6 +44,7 @@ import {
   TransformControls,
   Line,
   Environment,
+  Lightformer,
   ContactShadows,
 } from "@react-three/drei";
 import { db, auth, isRemixed, isGoogleCloudReady, signInWithGoogle, handleFirestoreError, OperationType } from "../firebase";
@@ -406,21 +408,24 @@ const CATALOG_PARTS = [
   },
   {
     id: "auto_sport_bumper",
-    name: "Para-choque Esportivo com Splitter",
+    name: "Para-choque Esportivo Curvo com Splitter",
     category: "Carroçaria & Chaparia",
     color: "text-red-400",
     hexColor: "#dc2626",
+    metalness: 0.85,
+    roughness: 0.15,
+    clearcoat: 1.0,
     cost: 7.0,
     pins: [],
     defaultLogic: "",
     shapeType: "custom",
-    defaultScale: [18, 4, 5],
+    defaultScale: [18, 3.6, 4.8],
     subShapes: [
-      { type: "box", args: [18, 2.5, 4], position: [0, 0, 0], color: "#dc2626", metalness: 0.85, roughness: 0.15, clearcoat: 1.0 },
-      { type: "box", args: [19, 0.4, 4.8], position: [0, -1.6, 0.4], color: "#09090b", metalness: 0.3, roughness: 0.4 },
-      { type: "box", args: [10, 1.4, 0.6], position: [0, -0.4, 2.1], color: "#18181b", metalness: 0.6, roughness: 0.6 },
+      { type: "curved_bumper", args: [18, 2.8, 4.2], wrapDepth: 0.55, position: [0, 0.15, 0], color: "#dc2626", metalness: 0.85, roughness: 0.15, clearcoat: 1.0 },
+      { type: "curved_bumper", args: [18.8, 0.48, 4.8], wrapDepth: 0.45, position: [0, -1.35, 0.35], color: "#09090b", metalness: 0.4, roughness: 0.45, clearcoat: 0.7 },
+      { type: "rounded_box", args: [9.4, 1.35, 0.7], position: [0, -0.35, 2.05], bevelRadius: 0.18, color: "#18181b", metalness: 0.6, roughness: 0.5 },
     ],
-    description: "Para-choque dianteiro agressivo com splitter inferior de fibra de carbono.",
+    description: "Para-choque dianteiro envolvente de curvatura dupla com entrada de ar embutida e splitter em fibra de carbono.",
   },
   {
     id: "auto_curved_roof",
@@ -428,12 +433,18 @@ const CATALOG_PARTS = [
     category: "Carroçaria & Chaparia",
     color: "text-red-400",
     hexColor: "#dc2626",
+    metalness: 0.85,
+    roughness: 0.14,
+    clearcoat: 1.0,
     cost: 5.5,
     pins: [],
     defaultLogic: "",
     shapeType: "curved_panel",
-    defaultScale: [13, 2, 11],
-    description: "Teto curvo de baixo arrasto aerodinâmico.",
+    archHeight: 1.15,
+    taperTop: 0.9,
+    wrapDepth: 0.35,
+    defaultScale: [13.5, 1.6, 11.2],
+    description: "Teto de curvatura dupla com abaulamento longitudinal e transversal para baixo arrasto aerodinâmico.",
   },
 
   // --- FARÓIS & ÓPTICA LED ---
@@ -575,7 +586,7 @@ const CATALOG_PARTS = [
   // --- VIDROS & AERODINÂMICA ---
   {
     id: "auto_windshield_tinted",
-    name: "Para-brisa Curvo Fumê",
+    name: "Para-brisa Curvo Envolvente Fumê",
     category: "Vidros & Aerodinâmica",
     color: "text-cyan-400",
     hexColor: "#38bdf8",
@@ -587,10 +598,13 @@ const CATALOG_PARTS = [
     cost: 5.0,
     pins: [],
     defaultLogic: "",
-    shapeType: "curved_panel",
-    defaultScale: [14, 2, 10],
-    defaultRotation: [-0.5, 0, 0],
-    description: "Vidro de segurança laminado curvado com tonalidade fumê aerodinâmica.",
+    shapeType: "curved_glass",
+    archHeight: 1.15,
+    taperTop: 0.86,
+    wrapDepth: 0.42,
+    defaultScale: [13.8, 1.8, 10.2],
+    defaultRotation: [-0.54, 0, 0],
+    description: "Vidro de segurança laminado com curvatura envolvente nos pilares A e tonalidade fumê aerodinâmica.",
   },
   {
     id: "auto_gt_spoiler",
@@ -1168,21 +1182,41 @@ function CurvedHookGeometry({ sx, sy, sz }: { sx: number; sy: number; sz: number
   return <primitive object={geometry} attach="geometry" />;
 }
 
-function CurvedPanelGeometry({ sx, sy, sz }: { sx: number; sy: number; sz: number }) {
+function CurvedPanelGeometry({
+  sx,
+  sy,
+  sz,
+  archHeight,
+  wrapDepth,
+  taperTop,
+}: {
+  sx: number;
+  sy: number;
+  sz: number;
+  archHeight?: number;
+  wrapDepth?: number;
+  taperTop?: number;
+}) {
   const geometry = useMemo(() => {
     const w = Math.max(0.3, Math.abs(sx) || 10);
     const h = Math.max(0.15, Math.abs(sy) || 1.2);
     const d = Math.max(0.3, Math.abs(sz) || 8);
-    const nx = 16;
-    const nz = 16;
-    const thickness = Math.max(0.14, Math.min(h * 0.35, 0.45));
+    const arch = archHeight !== undefined ? Number(archHeight) : 1.05;
+    const wrap = wrapDepth !== undefined ? Number(wrapDepth) : 0.28;
+    const taper = taperTop !== undefined ? Number(taperTop) : 0.94;
+    const nx = 24;
+    const nz = 24;
+    const thickness = Math.max(0.12, Math.min(h * 0.35, 0.42));
 
     const positions: number[] = [];
     const indices: number[] = [];
 
     const evalY = (u: number, v: number) => {
-      const crown = (1 - 0.62 * u * u) * (1 - 0.25 * v * v);
-      return (crown - 0.45) * h;
+      const transverse = 1 - 0.65 * u * u;
+      const longitudinal = 1 - 0.38 * v * v;
+      const edgeTuck = wrap * Math.pow(Math.abs(u), 2.4);
+      const crown = (transverse * longitudinal * arch - edgeTuck * 0.45);
+      return (crown - 0.42 * arch) * h;
     };
 
     const cols = nx + 1;
@@ -1190,24 +1224,17 @@ function CurvedPanelGeometry({ sx, sy, sz }: { sx: number; sy: number; sz: numbe
     const topStart = 0;
     const botStart = cols * rows;
 
-    // Top surface vertices
-    for (let iz = 0; iz <= nz; iz++) {
-      const v = (iz / nz) * 2 - 1;
-      const z = v * (d / 2);
-      for (let ix = 0; ix <= nx; ix++) {
-        const u = (ix / nx) * 2 - 1;
-        const x = u * (w / 2);
-        positions.push(x, evalY(u, v) + thickness / 2, z);
-      }
-    }
-    // Bottom surface vertices
-    for (let iz = 0; iz <= nz; iz++) {
-      const v = (iz / nz) * 2 - 1;
-      const z = v * (d / 2);
-      for (let ix = 0; ix <= nx; ix++) {
-        const u = (ix / nx) * 2 - 1;
-        const x = u * (w / 2);
-        positions.push(x, evalY(u, v) - thickness / 2, z);
+    for (let surface = 0; surface < 2; surface++) {
+      const offset = surface === 0 ? thickness / 2 : -thickness / 2;
+      for (let iz = 0; iz <= nz; iz++) {
+        const v = (iz / nz) * 2 - 1;
+        const z = v * (d / 2);
+        const widthFactor = 1 - (1 - taper) * ((v + 1) * 0.5);
+        for (let ix = 0; ix <= nx; ix++) {
+          const u = (ix / nx) * 2 - 1;
+          const x = u * (w / 2) * widthFactor;
+          positions.push(x, evalY(u, v) + offset, z);
+        }
       }
     }
 
@@ -1227,9 +1254,7 @@ function CurvedPanelGeometry({ sx, sy, sz }: { sx: number; sy: number; sz: numbe
       }
     }
 
-    // Perimeter skirts so edges look solid & machined
     for (let ix = 0; ix < nx; ix++) {
-      // Front/back edges
       const t0 = topStart + ix;
       const t1 = t0 + 1;
       const b0 = botStart + ix;
@@ -1263,7 +1288,241 @@ function CurvedPanelGeometry({ sx, sy, sz }: { sx: number; sy: number; sz: numbe
     geo.computeBoundingBox();
     geo.computeBoundingSphere();
     return geo;
-  }, [sx, sy, sz]);
+  }, [sx, sy, sz, archHeight, wrapDepth, taperTop]);
+
+  useEffect(() => {
+    return () => geometry.dispose();
+  }, [geometry]);
+
+  return <primitive object={geometry} attach="geometry" />;
+}
+
+function CurvedGlassGeometry({
+  sx,
+  sy,
+  sz,
+  archHeight,
+  wrapDepth,
+  taperTop,
+}: {
+  sx: number;
+  sy: number;
+  sz: number;
+  archHeight?: number;
+  wrapDepth?: number;
+  taperTop?: number;
+}) {
+  const geometry = useMemo(() => {
+    const w = Math.max(0.3, Math.abs(sx) || 13);
+    const h = Math.max(0.15, Math.abs(sy) || 1.6);
+    const d = Math.max(0.3, Math.abs(sz) || 10);
+    const arch = archHeight !== undefined ? Number(archHeight) : 1.1;
+    const wrap = wrapDepth !== undefined ? Number(wrapDepth) : 0.42;
+    const taper = taperTop !== undefined ? Number(taperTop) : 0.86;
+    const nx = 24;
+    const nz = 20;
+    const thickness = Math.max(0.08, Math.min(h * 0.28, 0.22));
+
+    const positions: number[] = [];
+    const indices: number[] = [];
+
+    const evalY = (u: number, v: number) => {
+      const wrapArc = Math.cos(u * Math.PI * 0.38);
+      const longArc = 1 - 0.32 * v * v;
+      const dome = (wrapArc * (1 - wrap * 0.25) + (1 - u * u) * wrap * 0.45) * longArc;
+      return (dome * arch - 0.55 * arch) * Math.max(0.6, h * 0.85);
+    };
+
+    const cols = nx + 1;
+    const rows = nz + 1;
+    const topStart = 0;
+    const botStart = cols * rows;
+
+    for (let surface = 0; surface < 2; surface++) {
+      const offset = surface === 0 ? thickness / 2 : -thickness / 2;
+      for (let iz = 0; iz <= nz; iz++) {
+        const v = (iz / nz) * 2 - 1;
+        const z = v * (d / 2);
+        const widthFactor = 1 - (1 - taper) * ((1 - v) * 0.5);
+        for (let ix = 0; ix <= nx; ix++) {
+          const u = (ix / nx) * 2 - 1;
+          const x = u * (w / 2) * widthFactor;
+          const y = evalY(u, v) + offset;
+          positions.push(x, y, z);
+        }
+      }
+    }
+
+    for (let iz = 0; iz < nz; iz++) {
+      for (let ix = 0; ix < nx; ix++) {
+        const a = topStart + iz * cols + ix;
+        const b = a + 1;
+        const c = a + cols;
+        const dIdx = c + 1;
+        indices.push(a, c, b, b, c, dIdx);
+
+        const ba = botStart + iz * cols + ix;
+        const bb = ba + 1;
+        const bc = ba + cols;
+        const bd = bc + 1;
+        indices.push(ba, bb, bc, bb, bd, bc);
+      }
+    }
+
+    for (let ix = 0; ix < nx; ix++) {
+      const t0 = topStart + ix;
+      const t1 = t0 + 1;
+      const b0 = botStart + ix;
+      const b1 = b0 + 1;
+      indices.push(t0, t1, b0, t1, b1, b0);
+
+      const rt0 = topStart + nz * cols + ix;
+      const rt1 = rt0 + 1;
+      const rb0 = botStart + nz * cols + ix;
+      const rb1 = rb0 + 1;
+      indices.push(rt0, rb0, rt1, rt1, rb0, rb1);
+    }
+    for (let iz = 0; iz < nz; iz++) {
+      const lt0 = topStart + iz * cols;
+      const lt1 = lt0 + cols;
+      const lb0 = botStart + iz * cols;
+      const lb1 = lb0 + cols;
+      indices.push(lt0, lb0, lt1, lt1, lb0, lb1);
+
+      const rt0 = topStart + iz * cols + nx;
+      const rt1 = rt0 + cols;
+      const rb0 = botStart + iz * cols + nx;
+      const rb1 = rb0 + cols;
+      indices.push(rt0, rt1, rb0, rt1, rb1, rb0);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    return geo;
+  }, [sx, sy, sz, archHeight, wrapDepth, taperTop]);
+
+  useEffect(() => {
+    return () => geometry.dispose();
+  }, [geometry]);
+
+  return <primitive object={geometry} attach="geometry" />;
+}
+
+function CurvedBumperGeometry({
+  sx,
+  sy,
+  sz,
+  wrapDepth,
+  archHeight,
+}: {
+  sx: number;
+  sy: number;
+  sz: number;
+  wrapDepth?: number;
+  archHeight?: number;
+}) {
+  const geometry = useMemo(() => {
+    const w = Math.max(0.6, Math.abs(sx) || 18);
+    const h = Math.max(0.25, Math.abs(sy) || 2.8);
+    const d = Math.max(0.5, Math.abs(sz) || 4.2);
+    const wrap = wrapDepth !== undefined ? Number(wrapDepth) : 0.65;
+    const lipBoost = archHeight !== undefined ? Number(archHeight) : 0.25;
+    const nx = 28;
+    const ny = 14;
+    const shellThick = Math.max(0.35, Math.min(d * 0.35, 1.4));
+
+    const positions: number[] = [];
+    const indices: number[] = [];
+
+    const evalFrontZ = (u: number, v: number) => {
+      // Swept corner wrap-around along X (`u`)
+      const cornerSweep = Math.pow(Math.abs(u), 2.1) * wrap * d * 0.92;
+      // Aerodynamic center nose & lower splitter chin
+      const noseCrown = (1 - u * u) * (1 - 0.55 * v * v) * d * 0.22;
+      const chinLip = v < -0.2 ? (-0.2 - v) * d * 0.18 * lipBoost : 0;
+      // Subtle recessed central grille pocket
+      const inGrilleU = Math.max(0, 1 - Math.pow(Math.abs(u) / 0.44, 4));
+      const inGrilleV = v < 0.22 && v > -0.68 ? Math.sin(((v + 0.68) / 0.9) * Math.PI) : 0;
+      const pocket = inGrilleU * inGrilleV * d * 0.16;
+      return d * 0.42 - cornerSweep + noseCrown + chinLip - pocket;
+    };
+
+    const cols = nx + 1;
+    const rows = ny + 1;
+    const frontStart = 0;
+    const backStart = cols * rows;
+
+    for (let surface = 0; surface < 2; surface++) {
+      for (let iy = 0; iy <= ny; iy++) {
+        const v = (iy / ny) * 2 - 1;
+        const y = v * (h / 2);
+        const topTaper = 1 - 0.045 * Math.max(0, v);
+        for (let ix = 0; ix <= nx; ix++) {
+          const u = (ix / nx) * 2 - 1;
+          const x = u * (w / 2) * topTaper;
+          const fz = evalFrontZ(u, v);
+          const z = surface === 0 ? fz : fz - shellThick;
+          positions.push(x, y, z);
+        }
+      }
+    }
+
+    for (let iy = 0; iy < ny; iy++) {
+      for (let ix = 0; ix < nx; ix++) {
+        const a = frontStart + iy * cols + ix;
+        const b = a + 1;
+        const c = a + cols;
+        const dIdx = c + 1;
+        indices.push(a, b, c, b, dIdx, c);
+
+        const ba = backStart + iy * cols + ix;
+        const bb = ba + 1;
+        const bc = ba + cols;
+        const bd = bc + 1;
+        indices.push(ba, bc, bb, bb, bc, bd);
+      }
+    }
+
+    for (let ix = 0; ix < nx; ix++) {
+      const bt0 = frontStart + ix;
+      const bt1 = bt0 + 1;
+      const bb0 = backStart + ix;
+      const bb1 = bb0 + 1;
+      indices.push(bt0, bb0, bt1, bt1, bb0, bb1);
+
+      const tt0 = frontStart + ny * cols + ix;
+      const tt1 = tt0 + 1;
+      const tb0 = backStart + ny * cols + ix;
+      const tb1 = tb0 + 1;
+      indices.push(tt0, tt1, tb0, tt1, tb1, tb0);
+    }
+
+    for (let iy = 0; iy < ny; iy++) {
+      const lf0 = frontStart + iy * cols;
+      const lf1 = lf0 + cols;
+      const lb0 = backStart + iy * cols;
+      const lb1 = lb0 + cols;
+      indices.push(lf0, lf1, lb0, lf1, lb1, lb0);
+
+      const rf0 = frontStart + iy * cols + nx;
+      const rf1 = rf0 + cols;
+      const rb0 = backStart + iy * cols + nx;
+      const rb1 = rb0 + cols;
+      indices.push(rf0, rb0, rf1, rf1, rb0, rb1);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    return geo;
+  }, [sx, sy, sz, wrapDepth, archHeight]);
 
   useEffect(() => {
     return () => geometry.dispose();
@@ -1323,6 +1582,153 @@ function FenderArchGeometry({ sx, sy, sz }: { sx: number; sy: number; sz: number
   return <primitive object={geometry} attach="geometry" />;
 }
 
+function RoundedBoxGeometry({ sx, sy, sz, bevelRadius }: { sx: number; sy: number; sz: number; bevelRadius?: number }) {
+  const geometry = useMemo(() => {
+    const w = Math.max(0.08, Math.abs(sx) || 2);
+    const h = Math.max(0.08, Math.abs(sy) || 2);
+    const d = Math.max(0.08, Math.abs(sz) || 2);
+    const minDim = Math.min(w, h, d);
+    const bevel = Math.min(bevelRadius ?? minDim * 0.14, minDim * 0.34, 0.65);
+    const innerW = Math.max(0.02, w - bevel * 2);
+    const innerH = Math.max(0.02, h - bevel * 2);
+    const innerD = Math.max(0.02, d - bevel * 2);
+    const r = Math.min(bevel * 0.9, innerW / 2, innerH / 2);
+
+    const shape = new THREE.Shape();
+    const hw = innerW / 2;
+    const hh = innerH / 2;
+    if (r > 0.01) {
+      shape.moveTo(-hw + r, -hh);
+      shape.lineTo(hw - r, -hh);
+      shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
+      shape.lineTo(hw, hh - r);
+      shape.quadraticCurveTo(hw, hh, hw - r, hh);
+      shape.lineTo(-hw + r, hh);
+      shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
+      shape.lineTo(-hw, -hh + r);
+      shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+    } else {
+      shape.moveTo(-hw, -hh);
+      shape.lineTo(hw, -hh);
+      shape.lineTo(hw, hh);
+      shape.lineTo(-hw, hh);
+      shape.closePath();
+    }
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: innerD,
+      bevelEnabled: bevel > 0.01,
+      bevelThickness: bevel,
+      bevelSize: bevel,
+      bevelSegments: 3,
+      curveSegments: 8,
+    });
+    geo.translate(0, 0, -innerD / 2);
+    geo.computeVertexNormals();
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    return geo;
+  }, [sx, sy, sz, bevelRadius]);
+
+  useEffect(() => {
+    return () => geometry.dispose();
+  }, [geometry]);
+
+  return <primitive object={geometry} attach="geometry" />;
+}
+
+function LathePartGeometry({
+  sx,
+  sy,
+  sz,
+  lathePoints,
+}: {
+  sx: number;
+  sy: number;
+  sz: number;
+  lathePoints?: Array<[number, number]>;
+}) {
+  const geometry = useMemo(() => {
+    const safeX = Math.max(0.1, Math.abs(sx) || 2);
+    const safeY = Math.max(0.1, Math.abs(sy) || 2);
+    const safeZ = Math.max(0.1, Math.abs(sz) || safeX);
+    const rawPts: Array<[number, number]> =
+      Array.isArray(lathePoints) && lathePoints.length >= 2
+        ? lathePoints
+        : [
+            [0.0, -0.5],
+            [0.9, -0.5],
+            [1.0, 0.0],
+            [0.75, 0.45],
+            [0.0, 0.5],
+          ];
+
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let maxR = 0;
+    for (const [r, y] of rawPts) {
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (r > maxR) maxR = r;
+    }
+    const ySpan = Math.max(1e-4, maxY - minY);
+    const yCenter = (minY + maxY) / 2;
+    const isNormalizedY = ySpan <= 1.25 && minY >= -0.6 && maxY <= 1.1;
+    const rNorm = maxR > 1.2 ? 1 / maxR : 1;
+
+    const vecs = rawPts.map(([r, y]) => {
+      const rx = Math.max(0, r * rNorm) * (safeX / 2);
+      const ry = isNormalizedY ? ((y - yCenter) / Math.max(1, ySpan)) * safeY : ((y - yCenter) / ySpan) * safeY;
+      return new THREE.Vector2(rx, ry);
+    });
+
+    const geo = new THREE.LatheGeometry(vecs, 40);
+    if (Math.abs(safeZ - safeX) > 0.02) {
+      geo.scale(1, 1, safeZ / safeX);
+    }
+    geo.computeVertexNormals();
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    return geo;
+  }, [sx, sy, sz, lathePoints]);
+
+  useEffect(() => {
+    return () => geometry.dispose();
+  }, [geometry]);
+
+  return <primitive object={geometry} attach="geometry" />;
+}
+
+function TubeCurvePartGeometry({
+  curvePoints,
+  tubeRadius,
+  closed,
+}: {
+  curvePoints?: Array<[number, number, number]>;
+  tubeRadius?: number;
+  closed?: boolean;
+}) {
+  const geometry = useMemo(() => {
+    const pts =
+      Array.isArray(curvePoints) && curvePoints.length >= 2
+        ? curvePoints.map((p) => new THREE.Vector3(Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0))
+        : [new THREE.Vector3(-2, 0, 0), new THREE.Vector3(0, 1.5, 0), new THREE.Vector3(2, 0, 0)];
+    const curve = new THREE.CatmullRomCurve3(pts, Boolean(closed));
+    const r = Math.max(0.05, Number(tubeRadius) || 0.25);
+    const geo = new THREE.TubeGeometry(curve, Math.max(32, pts.length * 10), r, 16, Boolean(closed));
+    geo.computeVertexNormals();
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    return geo;
+  }, [curvePoints, tubeRadius, closed]);
+
+  useEffect(() => {
+    return () => geometry.dispose();
+  }, [geometry]);
+
+  return <primitive object={geometry} attach="geometry" />;
+}
+
 function DimensionsOverlay3D({
   parts,
   selectedPart,
@@ -1343,10 +1749,20 @@ function DimensionsOverlay3D({
       const pos = p.transform?.position || [0, 0, 0];
       const scl = p.transform?.scale || [1, 1, 1];
       const rot = p.transform?.rotation || [0, 0, 0];
-      const box = new THREE.Box3(
-        new THREE.Vector3(-Math.abs(scl[0]) / 2, -Math.abs(scl[1]) / 2, -Math.abs(scl[2]) / 2),
-        new THREE.Vector3(Math.abs(scl[0]) / 2, Math.abs(scl[1]) / 2, Math.abs(scl[2]) / 2),
-      );
+      let box: THREE.Box3;
+      if (p.shapeType === "tube_curve" && Array.isArray(p.curvePoints) && p.curvePoints.length >= 2) {
+        box = new THREE.Box3();
+        const r = Number(p.tubeRadius) || 0.25;
+        p.curvePoints.forEach((pt: number[]) => {
+          box.expandByPoint(new THREE.Vector3((pt[0] || 0) - r, (pt[1] || 0) - r, (pt[2] || 0) - r));
+          box.expandByPoint(new THREE.Vector3((pt[0] || 0) + r, (pt[1] || 0) + r, (pt[2] || 0) + r));
+        });
+      } else {
+        box = new THREE.Box3(
+          new THREE.Vector3(-Math.abs(scl[0]) / 2, -Math.abs(scl[1]) / 2, -Math.abs(scl[2]) / 2),
+          new THREE.Vector3(Math.abs(scl[0]) / 2, Math.abs(scl[1]) / 2, Math.abs(scl[2]) / 2),
+        );
+      }
       const euler = new THREE.Euler(rot[0] || 0, rot[1] || 0, rot[2] || 0);
       const mat = new THREE.Matrix4().makeRotationFromEuler(euler);
       mat.setPosition(pos[0] || 0, pos[1] || 0, pos[2] || 0);
@@ -1671,6 +2087,15 @@ function PartMesh({
   showLabels = true,
   disableTransform = false,
   highlightColor,
+  bevelRadius,
+  lathePoints,
+  curvePoints,
+  tubeRadius,
+  closed,
+  archHeight,
+  wrapDepth,
+  taperTop,
+  wrapAngle,
 }: any) {
   const isSelected = selectedPart?.id === id;
   const meshRef = useRef<any>(null);
@@ -1824,7 +2249,17 @@ function PartMesh({
                 ) : sub.type === "s_bend" ? (
                   <tubeGeometry args={[new THREE.CatmullRomCurve3([new THREE.Vector3(-1.5, -1, 0), new THREE.Vector3(-0.5, -0.2, 0.2), new THREE.Vector3(0.5, 0.2, -0.2), new THREE.Vector3(1.5, 1, 0)]), 32, sub.args?.[0] || 0.35, 16, false]} />
                 ) : sub.type === "curved_panel" ? (
-                  <CurvedPanelGeometry sx={sub.args?.[0] ?? 5} sy={sub.args?.[1] ?? 1.0} sz={sub.args?.[2] ?? 4} />
+                  <CurvedPanelGeometry sx={sub.args?.[0] ?? 5} sy={sub.args?.[1] ?? 1.0} sz={sub.args?.[2] ?? 4} archHeight={sub.archHeight} wrapDepth={sub.wrapDepth} taperTop={sub.taperTop} />
+                ) : sub.type === "curved_glass" ? (
+                  <CurvedGlassGeometry sx={sub.args?.[0] ?? 12} sy={sub.args?.[1] ?? 1.5} sz={sub.args?.[2] ?? 9} archHeight={sub.archHeight} wrapDepth={sub.wrapDepth} taperTop={sub.taperTop} />
+                ) : sub.type === "curved_bumper" ? (
+                  <CurvedBumperGeometry sx={sub.args?.[0] ?? 18} sy={sub.args?.[1] ?? 2.8} sz={sub.args?.[2] ?? 4.2} wrapDepth={sub.wrapDepth} archHeight={sub.archHeight} />
+                ) : sub.type === "rounded_box" ? (
+                  <RoundedBoxGeometry sx={sub.args?.[0] ?? 2} sy={sub.args?.[1] ?? 2} sz={sub.args?.[2] ?? 2} bevelRadius={sub.bevelRadius} />
+                ) : sub.type === "lathe" ? (
+                  <LathePartGeometry sx={sub.args?.[0] ?? 2} sy={sub.args?.[1] ?? 3} sz={sub.args?.[2] ?? sub.args?.[0] ?? 2} lathePoints={sub.lathePoints} />
+                ) : sub.type === "tube_curve" ? (
+                  <TubeCurvePartGeometry curvePoints={sub.curvePoints} tubeRadius={sub.tubeRadius} closed={sub.closed} />
                 ) : sub.type === "fender_arch" ? (
                   <FenderArchGeometry sx={sub.args?.[0] ?? 7} sy={sub.args?.[1] ?? 2.8} sz={sub.args?.[2] ?? 2.2} />
                 ) : sub.type === "wedge" ? (
@@ -1866,6 +2301,12 @@ function PartMesh({
           <mesh castShadow receiveShadow>
             {shapeType === "cylinder" ? (
               <cylinderGeometry args={[scale[0] / 2, scale[0] / 2, scale[1], 32]} />
+            ) : shapeType === "rounded_box" ? (
+              <RoundedBoxGeometry sx={scale[0]} sy={scale[1]} sz={scale[2]} bevelRadius={bevelRadius} />
+            ) : shapeType === "lathe" ? (
+              <LathePartGeometry sx={scale[0]} sy={scale[1]} sz={scale[2]} lathePoints={lathePoints} />
+            ) : shapeType === "tube_curve" ? (
+              <TubeCurvePartGeometry curvePoints={curvePoints} tubeRadius={tubeRadius} closed={closed} />
             ) : shapeType === "sphere" ? (
               <sphereGeometry args={[scale[0] / 2, 32, 32]} />
             ) : shapeType === "plane" ? (
@@ -1895,7 +2336,11 @@ function PartMesh({
             ) : shapeType === "curved_line" ? (
               <tubeGeometry args={[new THREE.CatmullRomCurve3([new THREE.Vector3(-scale[0]/2, -scale[1]/4, 0), new THREE.Vector3(0, scale[1]/2, scale[2]/4), new THREE.Vector3(scale[0]/2, -scale[1]/4, 0)]), 32, Math.max(0.1, scale[0]/10), 16, false]} />
             ) : shapeType === "curved_panel" ? (
-              <CurvedPanelGeometry sx={scale[0]} sy={scale[1]} sz={scale[2]} />
+              <CurvedPanelGeometry sx={scale[0]} sy={scale[1]} sz={scale[2]} archHeight={archHeight} wrapDepth={wrapDepth} taperTop={taperTop} />
+            ) : shapeType === "curved_glass" ? (
+              <CurvedGlassGeometry sx={scale[0]} sy={scale[1]} sz={scale[2]} archHeight={archHeight} wrapDepth={wrapDepth} taperTop={taperTop} />
+            ) : shapeType === "curved_bumper" ? (
+              <CurvedBumperGeometry sx={scale[0]} sy={scale[1]} sz={scale[2]} wrapDepth={wrapDepth} archHeight={archHeight} />
             ) : shapeType === "fender_arch" ? (
               <FenderArchGeometry sx={scale[0]} sy={scale[1]} sz={scale[2]} />
             ) : shapeType === "wedge" ? (
@@ -1927,7 +2372,7 @@ function PartMesh({
               emissiveIntensity={highlightColor ? 0.55 : (emissiveIntensity || (emissive && emissive !== "#000000" ? 1.5 : 0))}
               side={THREE.DoubleSide}
             />
-            {(!transparent && opacity >= 0.9 && (!emissive || emissive === "#000000")) && (
+            {(!transparent && opacity >= 0.9 && (!emissive || emissive === "#000000") && (isSelected || highlightColor || (shapeType !== "rounded_box" && shapeType !== "lathe" && shapeType !== "tube_curve" && shapeType !== "curved_panel" && shapeType !== "curved_bumper" && shapeType !== "curved_glass"))) && (
               <Edges
                 scale={1}
                 threshold={30}
@@ -1994,7 +2439,7 @@ function CopperWire3D({ startPos, endPos }: { startPos: [number, number, number]
 
 const INITIAL_PARTS_DATA: any[] = [];
 
-export function AllvaCreator() {
+export function AllvaCreator({ onExit }: { onExit?: () => void } = {}) {
     const [showWelcome, setShowWelcome] = useState(() => {
     try {
       return !localStorage.getItem('allvacreator_welcome_seen');
@@ -2009,7 +2454,7 @@ export function AllvaCreator() {
       return false;
     }
   });
-  const { showToast, aiWorking, registerCreatorPartsHandler } = useEditor();
+  const { showToast, aiWorking, registerCreatorPartsHandler, setCreatorPartsContext } = useEditor();
   const [parts, setParts] = useState(INITIAL_PARTS_DATA);
   const [projectName, setProjectName] = useState("SEM TÍTULO");
   const [projectDesc, setProjectDesc] = useState("");
@@ -2113,33 +2558,6 @@ export function AllvaCreator() {
     return () => clearInterval(interval);
   }, [activeSimulation, parts]);
 
-  const [aiQuota, setAiQuota] = useState(() => {
-    const saved =
-      typeof window !== "undefined" ? localStorage.getItem("aiQuota") : null;
-    const savedDate =
-      typeof window !== "undefined"
-        ? localStorage.getItem("aiQuotaDate")
-        : null;
-    const today = new Date().toDateString();
-    if (savedDate !== today) {
-      if (typeof window !== "undefined") {
-        localStorage.setItem("aiQuotaDate", today);
-        localStorage.setItem("aiQuota", "10");
-      }
-      return 10;
-    }
-    return saved ? parseInt(saved, 10) : 10;
-  });
-
-  const consumeQuota = () => {
-    setAiQuota((prev) => {
-      const newQuota = prev - 1;
-      if (typeof window !== "undefined")
-        localStorage.setItem("aiQuota", newQuota.toString());
-      return newQuota;
-    });
-  };
-
   const handlePinClick = (partId: string, pin: string) => {
     if (!selectedWireStart) {
       setSelectedWireStart({ partId, pin });
@@ -2207,9 +2625,15 @@ export function AllvaCreator() {
     handleSelectPart(newPart);
   };
 
-  const handleAddGeneratedParts = (generatedParts: any[], replace: boolean = true, newProjectName?: string) => {
+  const handleAddGeneratedParts = (
+    generatedParts: any[],
+    replace: boolean = true,
+    newProjectName?: string,
+    isPartial: boolean = false
+  ) => {
+    const batchStamp = Date.now();
     const newParts = generatedParts.map((part, idx) => ({
-      id: "p_" + Date.now() + "_" + idx,
+      id: part.id || `p_${batchStamp}_${idx}`,
       name: part.name || "Peça 3D",
       category: part.category || "Design 3D Ultra Realista",
       color: "text-gray-300",
@@ -2219,6 +2643,15 @@ export function AllvaCreator() {
       defaultLogic: part.defaultLogic || "",
       shapeType: part.shapeType || "box",
       subShapes: part.subShapes,
+      bevelRadius: part.bevelRadius,
+      lathePoints: part.lathePoints,
+      curvePoints: part.curvePoints,
+      tubeRadius: part.tubeRadius,
+      closed: part.closed,
+      archHeight: part.archHeight,
+      wrapDepth: part.wrapDepth,
+      taperTop: part.taperTop,
+      wrapAngle: part.wrapAngle,
       metalness: part.metalness ?? 0.5,
       roughness: part.roughness ?? 0.5,
       emissive: part.emissive || "#000000",
@@ -2227,11 +2660,11 @@ export function AllvaCreator() {
       transparent: part.transparent ?? (part.opacity !== undefined && part.opacity < 1),
       clearcoat: part.clearcoat ?? (part.metalness > 0.5 ? 1 : 0),
       clearcoatRoughness: part.clearcoatRoughness ?? 0.15,
-      transform: { 
-        position: part.position || (part.transform?.position) || [0, 0, 0], 
-        rotation: part.rotation || (part.transform?.rotation) || [0, 0, 0], 
-        scale: part.scale || (part.transform?.scale) || [10, 5, 10] 
-      }
+      transform: {
+        position: part.position || part.transform?.position || [0, 0, 0],
+        rotation: part.rotation || part.transform?.rotation || [0, 0, 0],
+        scale: part.scale || part.transform?.scale || [10, 5, 10],
+      },
     }));
     if (replace) {
       setParts(newParts);
@@ -2239,24 +2672,29 @@ export function AllvaCreator() {
         setProjectName(newProjectName.toUpperCase());
         setProjectDesc(`Design 3D Realista: ${newProjectName.toUpperCase()}`);
       }
-      setSelectedPart(null);
-      setSelectedWireIdx(null);
-      setExplodeFactor(0);
+      if (!isPartial) {
+        setSelectedPart(null);
+        setSelectedWireIdx(null);
+        setExplodeFactor(0);
+      }
     } else {
-      setParts(prev => [...prev, ...newParts]);
+      setParts((prev) => [...prev, ...newParts]);
     }
-    consumeQuota();
   };
 
   const latestAddPartsRef = useRef(handleAddGeneratedParts);
   latestAddPartsRef.current = handleAddGeneratedParts;
 
   useEffect(() => {
-    registerCreatorPartsHandler((generatedParts, replace, newName) => {
-      latestAddPartsRef.current(generatedParts, replace, newName);
+    registerCreatorPartsHandler((generatedParts, replace, newName, isPartial) => {
+      latestAddPartsRef.current(generatedParts, replace, newName, isPartial);
     });
     return () => registerCreatorPartsHandler(undefined);
   }, [registerCreatorPartsHandler]);
+
+  useEffect(() => {
+    setCreatorPartsContext(parts);
+  }, [parts, setCreatorPartsContext]);
 
   const displayParts = useMemo(() => {
     if (!showReverseEng || explodeFactor <= 0.005 || parts.length === 0) {
@@ -2670,10 +3108,6 @@ export function AllvaCreator() {
 
   const handleGenerateLogic = async () => {
     if (!selectedPart) return;
-    if (aiQuota <= 0) {
-      showToast("Você atingiu o limite diário de gerações por IA.", "info");
-      return;
-    }
     setIsGeneratingLogic(true);
     try {
       const response = await fetch("/api/generate-logic", {
@@ -2696,7 +3130,6 @@ export function AllvaCreator() {
               : p,
           ),
         );
-        consumeQuota();
       } else {
         const errText = await response.text();
         let errMsg = "Erro ao gerar código";
@@ -2739,10 +3172,6 @@ export function AllvaCreator() {
   };
 
   const generateEnclosure = async () => {
-    if (aiQuota <= 0) {
-      showToast("Você atingiu o limite diário de gerações por IA.", "info");
-      return;
-    }
     setIsGeneratingEnclosure(true);
     try {
       const response = await fetch("/api/generate-enclosure", {
@@ -2753,7 +3182,6 @@ export function AllvaCreator() {
       if (response.ok) {
         const data = await response.json();
         setEnclosure(data);
-        consumeQuota();
       } else {
         const errText = await response.text();
         let errMsg = "Tente novamente.";
@@ -2770,10 +3198,6 @@ export function AllvaCreator() {
 
   const handleGenerate = async () => {
     if (!aiPrompt.trim()) return;
-    if (aiQuota <= 0) {
-      showToast("Você atingiu o limite diário de gerações por IA.", "info");
-      return;
-    }
     setIsGenerating(true);
     try {
       const response = await fetch("/api/generate-parts", {
@@ -2787,7 +3211,6 @@ export function AllvaCreator() {
         setProjectName(data.projectName.toUpperCase());
         setProjectDesc(`Conceito gerado: ${data.projectName}`);
         setSelectedPart(null);
-        consumeQuota();
       } else {
         const errText = await response.text();
         let errMsg = "Erro ao gerar peças";
@@ -2901,6 +3324,16 @@ export function AllvaCreator() {
 
       {/* Mobile Tabs */}
       <div className="md:hidden flex border-b border-[#2d2d33] bg-[#16161a] shrink-0 z-20">
+        {onExit && (
+          <button
+            onClick={onExit}
+            className="px-3 py-3 text-xs font-bold text-rose-300 hover:text-white hover:bg-[#2d2d33] border-r border-[#2d2d33] flex items-center gap-1 shrink-0 transition"
+            title="Sair e voltar ao Hub de Estudo"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Hub</span>
+          </button>
+        )}
         <button
           onClick={() => setMobileTab("CATALOG")}
           className={`flex-1 py-3 text-xs font-bold ${mobileTab === "CATALOG" ? "text-teal-400 border-b-2 border-teal-600" : "text-gray-500"}`}
@@ -3086,6 +3519,16 @@ export function AllvaCreator() {
       >
         {/* Top Header */}
         <div className="h-14 border-b border-[#2d2d33] flex items-center px-4 bg-[#16161a] shrink-0 relative z-10 overflow-x-auto scrollbar-hide md:custom-scrollbar gap-4">
+          {onExit && (
+            <button
+              onClick={onExit}
+              className="hidden md:flex items-center gap-1.5 px-3 py-1.5 bg-[#23232a] hover:bg-rose-950/50 text-gray-200 hover:text-rose-200 border border-[#3a3a44] hover:border-rose-500/40 rounded text-xs font-bold transition whitespace-nowrap shrink-0"
+              title="Sair do AllvaCreator e voltar ao Hub de Estudo"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Hub de Estudo</span>
+            </button>
+          )}
           <div className="flex bg-[#2d2d33] p-1 rounded shrink-0">
             <button
               onClick={() => setViewMode("3D")}
@@ -3103,7 +3546,7 @@ export function AllvaCreator() {
               onClick={() => setShowDimensions(!showDimensions)}
               className={`whitespace-nowrap px-4 py-1 text-[11px] font-semibold rounded flex items-center transition ${showDimensions ? "bg-teal-900/50 text-teal-400 border border-teal-500/30" : "text-gray-500 hover:text-white border border-transparent"}`}
             >
-              <Ruler className="w-3 h-3 mr-2 shrink-0" /> DIMENSÕES REAIS
+              <Ruler className="w-3 h-3 mr-2 shrink-0" /> DIMENSÕES
             </button>
             <button
               onClick={toggleReverseEng}
@@ -3362,7 +3805,12 @@ export function AllvaCreator() {
                 <directionalLight position={[-25, 20, -25]} intensity={0.7} color="#93c5fd" />
                 {/* Soft Fill Light */}
                 <pointLight position={[-15, 12, 15]} intensity={0.4} color="#fde68a" />
-                <Environment preset="city" />
+                <Environment resolution={256} frames={1}>
+                  <Lightformer form="rect" intensity={2.2} position={[0, 12, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[20, 20, 1]} color="#ffffff" />
+                  <Lightformer form="rect" intensity={1.8} position={[12, 5, 10]} rotation={[0, -Math.PI / 4, 0]} scale={[10, 8, 1]} color="#fff7ed" />
+                  <Lightformer form="rect" intensity={1.4} position={[-12, 4, -10]} rotation={[0, (3 * Math.PI) / 4, 0]} scale={[12, 8, 1]} color="#bae6fd" />
+                  <Lightformer form="ring" intensity={0.8} position={[0, -8, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[24, 24, 1]} color="#475569" />
+                </Environment>
                 <ContactShadows resolution={1024} scale={200} blur={2.2} opacity={studioTheme === "light" ? 0.35 : 0.75} far={25} color="#000000" position={[0, -0.1, 0]} />
 
                 {showAxes && <axesHelper args={[40]} />}
@@ -3420,6 +3868,15 @@ export function AllvaCreator() {
                       name={part.name}
                       shapeType={part.shapeType}
                       subShapes={part.subShapes}
+                      bevelRadius={part.bevelRadius}
+                      lathePoints={part.lathePoints}
+                      curvePoints={part.curvePoints}
+                      tubeRadius={part.tubeRadius}
+                      closed={part.closed}
+                      archHeight={part.archHeight}
+                      wrapDepth={part.wrapDepth}
+                      taperTop={part.taperTop}
+                      wrapAngle={part.wrapAngle}
                       metalness={part.metalness}
                       roughness={part.roughness}
                       emissive={part.emissive}
@@ -3665,15 +4122,14 @@ export function AllvaCreator() {
                   )}
                   <button
                     onClick={generateEnclosure}
-                    disabled={isGeneratingEnclosure || aiQuota <= 0}
+                    disabled={isGeneratingEnclosure}
                     className="pointer-events-auto mt-2 bg-gradient-to-r from-blue-500 to-teal-500 text-white px-3 py-2 rounded text-[11px] font-bold shadow hover:opacity-90 disabled:opacity-50 flex items-center justify-center shadow-md w-64"
                   >
                     {isGeneratingEnclosure ? (
                       "Projetando..."
                     ) : (
                       <>
-                        <Star className="w-3.5 h-3.5 mr-1" /> GERAR DESIGN COM
-                        IA ({aiQuota})
+                        <Star className="w-3.5 h-3.5 mr-1" /> GERAR DESIGN COM IA
                       </>
                     )}
                   </button>
@@ -3726,7 +4182,7 @@ export function AllvaCreator() {
                 <div className="ml-auto flex items-center gap-2">
                   <button
                     onClick={handleGenerateLogic}
-                    disabled={isGeneratingLogic || aiQuota <= 0}
+                    disabled={isGeneratingLogic}
                     className="flex items-center text-[10px] px-3 py-1 bg-blue-600/20 text-blue-400 hover:bg-blue-600/30 rounded transition disabled:opacity-50"
                   >
                     {isGeneratingLogic ? (
@@ -3734,7 +4190,7 @@ export function AllvaCreator() {
                     ) : (
                       <Star className="w-3 h-3 mr-1" />
                     )}
-                    GERAR LÓGICA ({aiQuota})
+                    GERAR LÓGICA
                   </button>
                   <button
                     onClick={() => setActiveSimulation(!activeSimulation)}

@@ -6,7 +6,6 @@ import {
   Layers,
   Cpu,
   Code,
-  ArrowRight,
   LogOut,
   Info,
   Star,
@@ -280,6 +279,14 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
     return true;
   });
 
+  if (activeTab === "blueprint") {
+    return (
+      <div className="h-[100dvh] w-full bg-[#0f0f13] overflow-hidden relative">
+        <AllvaCreator onExit={() => setActiveTab("projects")} />
+      </div>
+    );
+  }
+
   return (
     <div className="h-[100dvh] w-full bg-[#0f0f13] flex flex-col md:flex-row overflow-hidden relative">
       {/* Sidebar Navigation */}
@@ -362,7 +369,7 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
 
           <button
             onClick={() => setActiveTab("blueprint")}
-            className={`flex-shrink-0 md:w-full flex items-center px-3 md:px-4 py-2 md:py-3 rounded-lg transition-colors ${activeTab === "blueprint" ? "bg-teal-500/10 text-teal-400" : "text-gray-400 hover:text-white hover:bg-[#2d2d33]"}`}
+            className="flex-shrink-0 md:w-full flex items-center px-3 md:px-4 py-2 md:py-3 rounded-lg transition-colors text-gray-400 hover:text-white hover:bg-[#2d2d33]"
           >
             <Code className="w-4 h-4 md:w-5 md:h-5 mr-1.5 md:mr-3 shrink-0" />
             <span className="font-medium text-xs md:text-sm whitespace-nowrap">
@@ -407,7 +414,7 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
       </div>
 
       {/* Main Content Area */}
-      <div className={`flex-1 relative scroll-smooth ${activeTab === 'blueprint' ? 'flex flex-col bg-white overflow-hidden' : 'overflow-y-auto p-3 md:p-6 pb-24 md:pb-6'}`}>
+      <div className="flex-1 relative scroll-smooth overflow-y-auto p-3 md:p-6 pb-24 md:pb-6">
         {activeTab === "projects" && (
           <ProjectManager onLaunchEditor={onLaunchEditor} />
         )}
@@ -662,46 +669,12 @@ export function Dashboard({ onLaunchEditor }: { onLaunchEditor: () => void }) {
                 </button>
               )}
             </div>
-
-            <div className="mt-6 bg-teal-500/10 border border-teal-500/30 rounded-xl p-4 flex flex-col items-center justify-center text-center">
-              <Layers className="w-6 h-6 text-teal-400 mb-2" />
-              <h3 className="text-md font-bold text-white mb-1">
-                Pronto para projetar seu circuito e PCB?
-              </h3>
-              <p className="text-teal-200/80 text-xs mb-4 max-w-md">
-                Arraste os componentes no esquemático, roteie trilhas Top/Bottom e visualize tudo em 3D.
-              </p>
-              <button
-                onClick={onLaunchEditor}
-                className="bg-teal-600 hover:bg-teal-500 text-white px-4 py-1.5 rounded text-sm font-medium transition flex items-center"
-              >
-                Abrir Editor de Circuitos & PCB <ArrowRight className="w-3 h-3 ml-2" />
-              </button>
-            </div>
-          </div>
-        )}
-        {activeTab === "blueprint" && (
-          <div className="w-full h-full">
-            <AllvaCreator />
           </div>
         )}
       </div>
 
       {showCalculator && (
         <ResistorCalculator onClose={() => setShowCalculator(false)} />
-      )}
-
-      {/* Mobile Floating Action Button (hidden in Projects and AllvaCreator tabs) */}
-      {activeTab !== "blueprint" && activeTab !== "projects" && (
-        <div className="md:hidden fixed bottom-4 left-4 right-4 z-50">
-          <button
-            onClick={onLaunchEditor}
-            className="w-full bg-teal-600 hover:bg-teal-500 text-white flex items-center justify-center py-3 text-sm rounded-xl font-bold shadow-[0_4px_20px_rgba(20,184,166,0.4)] border border-teal-400/20 active:scale-95 transition-all"
-          >
-            <Layers className="w-5 h-5 mr-2 shrink-0" />
-            ABRIR EDITOR DE CIRCUITOS
-          </button>
-        </div>
       )}
 
       {showFootprintEditor && (

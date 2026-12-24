@@ -55,7 +55,7 @@ export function ProjectManager({
       if (auth && !auth.isDummy) {
         unsub = onAuthStateChanged(auth, async (user) => {
           if (!isMounted) return;
-          setCurrentUserEmail(user && !user.isAnonymous ? user.email : null);
+          setCurrentUserEmail(user && !user.isAnonymous ? (user.email || user.phoneNumber || null) : null);
           try {
             const data = await getProjects(user ? user.uid : "guest_user");
             if (isMounted) {
@@ -86,7 +86,7 @@ export function ProjectManager({
     try {
       const user = await signInWithGoogle();
       if (user) {
-        setCurrentUserEmail(user.email || null);
+        setCurrentUserEmail(user.email || user.phoneNumber || null);
         const data = await getProjects(user.uid);
         setProjects(data);
         showToast(`Sessão Google iniciada (${user.email})!`, "success");
@@ -141,10 +141,12 @@ export function ProjectManager({
       await deleteProject(id);
       setProjects((p) => p.filter((x) => x.id !== id));
       setConfirmDeleteId(null);
+      setErrorMsg(null);
       showToast("Projeto excluído.", "info");
-    } catch (e) {
+    } catch (e: any) {
       console.warn("Could not delete project:", e);
-      setErrorMsg("Erro ao excluir projeto: " + (e as Error).message);
+      setConfirmDeleteId(null);
+      setErrorMsg("Não foi possível excluir este projeto na nuvem. Verifique se a sessão Google é a proprietária do projeto.");
     }
   };
 
@@ -219,7 +221,7 @@ export function ProjectManager({
           <div className="flex items-center gap-2.5 text-xs text-emerald-400">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>
-              Sincronização na nuvem ativa com Google:{" "}
+              Sincronização na nuvem ativa:{" "}
               <strong className="text-white">{currentUserEmail}</strong>
             </span>
           </div>

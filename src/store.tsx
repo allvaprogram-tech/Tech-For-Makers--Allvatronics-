@@ -17,6 +17,11 @@ import {
 import { v4 as uuidv4 } from 'uuid';
 import { db, auth, isGoogleCloudReady } from './firebase';
 import { doc, setDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { normalizeCircuitImage, parseApiErrorResponse } from './lib/imageNormalize';
+import { extractActionJsonFromReply, normalizeBuild3DParts } from './lib/creator3dUtils';
+
+export type AppLanguage = 'pt' | 'en';
+const LS_APP_LANG = 'allvatronics_lang';
 
 type AddElementPayload = Omit<WireEntity, 'id'> | Omit<ComponentEntity, 'id'> | Omit<TraceEntity, 'id'> | Omit<PcbComponentEntity, 'id'> | Omit<PcbBoardEntity, 'id'>;
 
@@ -35,7 +40,12 @@ export interface ToastMessage {
   type: 'success' | 'error' | 'info';
 }
 
-export type CreatorPartsHandler = (parts: any[], replace?: boolean, projectName?: string) => void;
+export type CreatorPartsHandler = (
+  parts: any[],
+  replace?: boolean,
+  projectName?: string,
+  isPartial?: boolean
+) => void;
 
 export const DEFAULT_BLOCKS: BlockNode[] = [
   { id: 'b-start', type: 'start' },
@@ -134,6 +144,9 @@ interface EditorContextType {
   setCreatorChatMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   aiWorking: { electronics: boolean; creator: boolean };
   registerCreatorPartsHandler: (handler?: CreatorPartsHandler) => void;
+  setCreatorPartsContext: (parts: any[]) => void;
+  language: AppLanguage;
+  setLanguage: (lang: AppLanguage) => void;
   clearChatHistory: (ctx: ChatContextType, initialText: string) => void;
   sendChatMessage: (params: {
     context: ChatContextType;
@@ -153,10 +166,38 @@ interface EditorContextType {
 
 const EditorContext = createContext<EditorContextType | undefined>(undefined);
 
+function dedupeElementsById<T extends { id: string }>(items: T[]): T[] {
+  if (!Array.isArray(items) || items.length <= 1) return items;
+  const seen = new Set<string>();
+  let changed = false;
+  const result = items.map((item, idx) => {
+    if (!item || typeof item !== 'object') return item;
+    const base = (item.id || `el_${idx}`).trim() || `el_${idx}`;
+    let nextId = base;
+    let suffix = 1;
+    while (seen.has(nextId)) {
+      nextId = `${base}_${suffix++}`;
+    }
+    seen.add(nextId);
+    if (nextId !== item.id) {
+      changed = true;
+      return { ...item, id: nextId };
+    }
+    return item;
+  });
+  return changed ? result : items;
+}
+
 export function EditorProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<EditorMode>('schematic');
-  const [elements, setElements] = useState<SchemaElement[]>([]);
-  const [pcbElements, setPcbElements] = useState<PcbElement[]>([]);
+  const [elements, setRawElements] = useState<SchemaElement[]>([]);
+  const [pcbElements, setRawPcbElements] = useState<PcbElement[]>([]);
+  const setElements = useCallback<React.Dispatch<React.SetStateAction<SchemaElement[]>>>((action) => {
+    setRawElements((prev) => dedupeElementsById(typeof action === 'function' ? action(prev) : action));
+  }, []);
+  const setPcbElements = useCallback<React.Dispatch<React.SetStateAction<PcbElement[]>>>((action) => {
+    setRawPcbElements((prev) => dedupeElementsById(typeof action === 'function' ? action(prev) : action));
+  }, []);
   const [activePcbLayer, setActivePcbLayer] = useState<'top' | 'bottom'>('top');
   const [tool, setTool] = useState<ToolType>('select');
   const [pcbTool, setPcbTool] = useState<PcbToolType>('select');
@@ -214,6 +255,29 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const [activeTutorialId, setActiveTutorialId] = useState<string | null>(null);
   const [isAIChatOpen, setIsAIChatOpen] = useState(false);
   const [customComponents, setCustomComponents] = useState<any[]>([]);
+  const [language, setLanguageState] = useState<AppLanguage>(() => {
+    try {
+      const saved = localStorage.getItem(LS_APP_LANG);
+      return saved === 'en' ? 'en' : 'pt';
+    } catch {
+      return 'pt';
+    }
+  });
+  const creatorPartsRef = useRef<any[]>([]);
+
+  const setLanguage = useCallback((lang: AppLanguage) => {
+    setLanguageState(lang);
+    try {
+      localStorage.setItem(LS_APP_LANG, lang);
+      if (typeof document !== 'undefined') {
+        document.documentElement.lang = lang === 'en' ? 'en' : 'pt';
+      }
+    } catch {}
+  }, []);
+
+  const setCreatorPartsContext = useCallback((parts: any[]) => {
+    creatorPartsRef.current = Array.isArray(parts) ? parts : [];
+  }, []);
 
   // Persistent dual-context AI chat histories
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() =>
@@ -397,27 +461,45 @@ export function EditorProvider({ children }: { children: ReactNode }) {
 
   const convertPhotoFromChat = useCallback(async ({ imageBase64, promptText }: { imageBase64: string; promptText?: string }) => {
     setAiWorking(prev => ({ ...prev, electronics: true }));
-    const userMsg: ChatMessage = {
-      id: Date.now().toString(),
-      sender: 'user',
-      text: promptText || 'Converter foto de circuito em esquemático e PCB 2D e 3D.',
-      imageBase64,
-    };
-    setChatMessages(prev => [...prev, userMsg]);
+    const controller = new AbortController();
+    const requestTimeout = setTimeout(() => controller.abort(), 90000);
 
     try {
+      const normalizedImage = await normalizeCircuitImage(imageBase64);
+      const userMsg: ChatMessage = {
+        id: Date.now().toString(),
+        sender: 'user',
+        text: promptText || 'Converter foto de circuito em esquemático e PCB 2D e 3D.',
+        imageBase64: normalizedImage,
+      };
+      setChatMessages(prev => [...prev, userMsg]);
+
       const response = await fetch('/api/photo-to-circuit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
-          imageBase64,
+          imageBase64: normalizedImage,
           description: promptText || 'Foto de circuito eletrônico',
         }),
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || 'Falha na análise da imagem do circuito.');
+        const msg = await parseApiErrorResponse(
+          response,
+          'Falha na análise da imagem do circuito.'
+        );
+        console.warn('[Convert Photo]:', msg);
+        setChatMessages(prev => [
+          ...prev,
+          {
+            id: (Date.now() + 1).toString(),
+            sender: 'ai',
+            text: `⚠️ Não foi possível converter a foto: ${msg}`,
+          },
+        ]);
+        showToast(msg, 'error');
+        return;
       }
 
       const data = await response.json();
@@ -449,17 +531,22 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       ]);
       showToast('Allva AI concluiu a conversão da foto!', 'success');
     } catch (err: any) {
-      console.error('[Convert Photo Error]:', err);
+      console.warn('[Convert Photo Error]:', err?.message || err);
+      const errMsg =
+        err?.name === 'AbortError'
+          ? 'Tempo limite excedido ao analisar a imagem. Tente uma foto mais nítida.'
+          : err?.message || 'Erro de comunicação';
       setChatMessages(prev => [
         ...prev,
         {
           id: (Date.now() + 1).toString(),
           sender: 'ai',
-          text: `⚠️ Não foi possível converter a foto: ${err.message || 'Erro de comunicação'}.`,
+          text: `⚠️ Não foi possível converter a foto: ${errMsg}.`,
         },
       ]);
-      showToast(err.message || 'Erro na conversão da foto', 'error');
+      showToast(errMsg, 'error');
     } finally {
+      clearTimeout(requestTimeout);
       setAiWorking(prev => ({ ...prev, electronics: false }));
     }
   }, [showToast]);
@@ -492,117 +579,203 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     setTargetMessages(prev => [...prev, newUserMsg]);
     setAiWorking(prev => ({ ...prev, [context]: true }));
 
+    const applyFinalReply = (rawReply: string, serverActionData?: any) => {
+      let replyText = rawReply || 'Desculpe, não consegui gerar uma resposta.';
+      const extracted = extractActionJsonFromReply(replyText);
+      const actionData = serverActionData || extracted?.data;
+
+      if (actionData) {
+        if (actionData.action === 'build_3d' && context === 'creator') {
+          const shouldReplace = actionData.replace !== false;
+          const normalizedParts = Array.isArray(actionData.parts)
+            ? normalizeBuild3DParts(actionData.parts, shouldReplace)
+            : [];
+          if (extracted?.fullMatch) {
+            replyText = replyText.replace(
+              extracted.fullMatch,
+              `\n*(✨ Modelo 3D finalizado com ${normalizedParts.length} peças detalhadas na área de trabalho.)*\n`
+            );
+          } else {
+            replyText = `${replyText.replace(/```(?:json)?[\s\S]*?(?:```|$)/i, '').trim()}\n\n*(✨ Modelo 3D finalizado com ${normalizedParts.length} peças detalhadas na área de trabalho.)*`;
+          }
+          if (normalizedParts.length > 0) {
+            if (creatorPartsHandlerRef.current) {
+              creatorPartsHandlerRef.current(normalizedParts, shouldReplace, actionData.projectName, false);
+            } else {
+              pendingCreatorPartsRef.current = {
+                parts: normalizedParts,
+                replace: shouldReplace,
+                projectName: actionData.projectName,
+              };
+            }
+          }
+        } else if (actionData.action === 'autocomplete' && context === 'electronics') {
+          if (extracted?.fullMatch) {
+            replyText = replyText.replace(extracted.fullMatch, '\n*(Auto-completando circuito na tela...)*\n');
+          }
+          if (actionData.components) {
+            actionData.components.forEach((c: any) => {
+              addElement({
+                type: 'component',
+                componentType: c.type,
+                x: c.x || 0,
+                y: c.y || 0,
+                rotation: 0,
+                name: (c.type || 'comp').toUpperCase(),
+                value: c.value,
+              });
+            });
+          }
+          if (actionData.wires) {
+            actionData.wires.forEach((w: any) => {
+              addElement({
+                type: 'wire',
+                points: w.points,
+              });
+            });
+          }
+        }
+      } else if (replyText.includes('build_3d') && replyText.includes('```')) {
+        replyText = replyText.replace(/```(?:json)?[\s\S]*?(?:```|$)/i, '\n*(A estrutura 3D foi processada na área de trabalho 3D...)*\n');
+      }
+
+      return replyText.trim();
+    };
+
     try {
       const response = await fetch('/api/ai-chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream, application/json',
+        },
         body: JSON.stringify({
           messages: [...currentHistory, newUserMsg],
           mode: modeRef.current,
           circuit: modeRef.current === 'schematic' ? elementsRef.current : pcbElementsRef.current,
           allvaCreatorMode: context === 'creator',
+          creatorParts: context === 'creator' ? creatorPartsRef.current : undefined,
+          stream: true,
         }),
       });
 
       if (!response.ok) {
-        const errText = await response.text();
-        let errMsg = 'Erro na API';
-        try {
-          errMsg = JSON.parse(errText).error || errMsg;
-        } catch (e) {}
-        throw new Error(errMsg);
+        const rawErrMsg = await parseApiErrorResponse(
+          response,
+          language === 'en' ? 'Error communicating with Allva AI.' : 'Erro ao comunicar com a Allva AI.'
+        );
+        const errMsg =
+          language === 'en' && rawErrMsg.includes('cota de IA esgotou')
+            ? 'AI quota has been exhausted for all users. Please try again later.'
+            : language === 'en' && rawErrMsg.includes('temporariamente indisponível')
+              ? 'AI assistant is temporarily unavailable. Please try again shortly.'
+              : rawErrMsg;
+        console.warn('[Allva AI Chat]:', errMsg);
+        setTargetMessages(prev => [
+          ...prev,
+          { id: (Date.now() + 1).toString(), sender: 'ai', text: `⚠️ ${errMsg}` },
+        ]);
+        showToast(errMsg, 'error');
+        return;
+      }
+
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType.includes('text/event-stream') && response.body) {
+        const aiMsgId = (Date.now() + 1).toString();
+        setTargetMessages(prev => [
+          ...prev,
+          { id: aiMsgId, sender: 'ai', text: '...' },
+        ]);
+
+        const updateStreamBubble = (nextText: string) => {
+          setTargetMessages(prev =>
+            prev.map(m => (m.id === aiMsgId ? { ...m, text: nextText } : m))
+          );
+        };
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          let sepIdx: number;
+          while ((sepIdx = buffer.indexOf('\n\n')) !== -1) {
+            const rawEvent = buffer.slice(0, sepIdx);
+            buffer = buffer.slice(sepIdx + 2);
+            if (!rawEvent.trim()) continue;
+
+            let eventType = 'message';
+            const dataLines: string[] = [];
+            for (const line of rawEvent.split('\n')) {
+              if (line.startsWith('event:')) {
+                eventType = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trim());
+              }
+            }
+
+            if (dataLines.length === 0) continue;
+            let payload: any = null;
+            try {
+              payload = JSON.parse(dataLines.join('\n'));
+            } catch {
+              continue;
+            }
+
+            if (eventType === 'delta' && payload) {
+              const baseText = (payload.displayReply || '').trim();
+              const statusHint = payload.inJsonBlock
+                ? `\n\n*(⚡ Modelando geometria 3D em tempo real${payload.partCount ? `: ${payload.partCount} peças` : '...'})*`
+                : '';
+              const combined = `${baseText}${statusHint}`.trim();
+              if (combined) updateStreamBubble(combined);
+            } else if (eventType === 'part' && payload && context === 'creator') {
+              if (Array.isArray(payload.parts) && payload.parts.length > 0 && creatorPartsHandlerRef.current) {
+                creatorPartsHandlerRef.current(
+                  payload.parts,
+                  payload.replace !== false,
+                  payload.projectName,
+                  true
+                );
+              }
+            } else if (eventType === 'error' && payload) {
+              const rawErr = payload.error || (language === 'en' ? 'Error generating response.' : 'Erro ao gerar resposta com a Allva AI.');
+              const errMsg =
+                language === 'en' && rawErr.includes('cota de IA esgotou')
+                  ? 'AI quota has been exhausted for all users. Please try again later.'
+                  : language === 'en' && rawErr.includes('temporariamente indisponível')
+                    ? 'AI assistant is temporarily unavailable. Please try again shortly.'
+                    : rawErr;
+              updateStreamBubble(`⚠️ ${errMsg}`);
+              showToast(errMsg, 'error');
+            } else if (eventType === 'done' && payload) {
+              const finalReply = applyFinalReply(payload.reply, payload.actionData);
+              updateStreamBubble(finalReply);
+              showToast('Allva AI concluiu a resposta!', 'success');
+            }
+          }
+        }
+        return;
       }
 
       const data = await response.json();
-      let replyText = data.reply || 'Desculpe, não consegui gerar uma resposta.';
-
-      let jsonStr = '';
-      const fenceMatch = replyText.match(/```(?:json)?\s*([\s\S]*?)(?:```|$)/i);
-      if (fenceMatch) {
-        jsonStr = fenceMatch[1].trim();
-      } else {
-        const rawJsonMatch = replyText.match(/(\{[\s\S]*"action"\s*:\s*"(?:build_3d|autocomplete)"[\s\S]*\})/);
-        if (rawJsonMatch) jsonStr = rawJsonMatch[1].trim();
-      }
-
-      if (jsonStr) {
-        let actionData: any = null;
-        try {
-          actionData = JSON.parse(jsonStr);
-        } catch (e) {
-          try {
-            const lastBracket = jsonStr.lastIndexOf('}');
-            if (lastBracket !== -1) {
-              actionData = JSON.parse(jsonStr.substring(0, lastBracket + 1) + '\n  ]\n}');
-            }
-          } catch (err2) {
-            console.error('Could not repair JSON:', err2);
-          }
-        }
-
-        if (actionData) {
-          if (actionData.action === 'build_3d' && context === 'creator') {
-            const partsCount = Array.isArray(actionData.parts) ? actionData.parts.length : 0;
-            if (fenceMatch) {
-              replyText = replyText.replace(
-                fenceMatch[0],
-                `\n*(✨ Modelo 3D gerado com ${partsCount} peças detalhadas na área de trabalho...)*\n`
-              );
-            }
-            if (actionData.parts && actionData.parts.length > 0) {
-              if (creatorPartsHandlerRef.current) {
-                creatorPartsHandlerRef.current(actionData.parts, actionData.replace !== false, actionData.projectName);
-              } else {
-                pendingCreatorPartsRef.current = {
-                  parts: actionData.parts,
-                  replace: actionData.replace !== false,
-                  projectName: actionData.projectName,
-                };
-              }
-            }
-          } else if (actionData.action === 'autocomplete' && context === 'electronics') {
-            if (fenceMatch) {
-              replyText = replyText.replace(fenceMatch[0], '\n*(Auto-completando circuito na tela...)*\n');
-            }
-            if (actionData.components) {
-              actionData.components.forEach((c: any) => {
-                addElement({
-                  type: 'component',
-                  componentType: c.type,
-                  x: c.x || 0,
-                  y: c.y || 0,
-                  rotation: 0,
-                  name: (c.type || 'comp').toUpperCase(),
-                  value: c.value,
-                });
-              });
-            }
-            if (actionData.wires) {
-              actionData.wires.forEach((w: any) => {
-                addElement({
-                  type: 'wire',
-                  points: w.points,
-                });
-              });
-            }
-          }
-        } else if (fenceMatch && jsonStr.includes('build_3d')) {
-          replyText = replyText.replace(fenceMatch[0], '\n*(A estrutura 3D foi gerada na área de trabalho 3D...)*\n');
-        }
-      }
-
+      const finalReply = applyFinalReply(data.reply, data.actionData);
       setTargetMessages(prev => [
         ...prev,
-        { id: (Date.now() + 1).toString(), sender: 'ai', text: replyText },
+        { id: (Date.now() + 1).toString(), sender: 'ai', text: finalReply },
       ]);
       showToast('Allva AI concluiu a resposta!', 'success');
     } catch (err: any) {
-      console.error(err);
+      console.warn('[Allva AI Chat Error]:', err?.message || err);
       let errorText = 'Ocorreu um erro ao comunicar com a IA. Por favor, tente novamente.';
-      if (err.message && (err.message.includes('503') || err.message.includes('overloaded') || err.message.includes('high demand'))) {
+      if (err?.message && (err.message.includes('503') || err.message.includes('overloaded') || err.message.includes('high demand'))) {
         errorText = 'A IA está com alta demanda no momento. Por favor, tente novamente em alguns instantes.';
-      } else if (err.message) {
-        errorText = 'Erro: ' + err.message;
+      } else if (err?.message) {
+        errorText = `⚠️ ${err.message}`;
       }
       setTargetMessages(prev => [
         ...prev,
@@ -611,7 +784,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     } finally {
       setAiWorking(prev => ({ ...prev, [context]: false }));
     }
-  }, [addElement, convertPhotoFromChat, showToast]);
+  }, [addElement, convertPhotoFromChat, language, showToast]);
 
   const updateElement = (id: string, updates: Partial<AnyElement>) => {
     takeSnapshot();
@@ -702,6 +875,9 @@ export function EditorProvider({ children }: { children: ReactNode }) {
         creatorChatMessages, setCreatorChatMessages,
         aiWorking,
         registerCreatorPartsHandler,
+        setCreatorPartsContext,
+        language,
+        setLanguage,
         clearChatHistory,
         sendChatMessage,
         convertPhotoFromChat,

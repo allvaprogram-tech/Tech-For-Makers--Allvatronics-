@@ -23,16 +23,25 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        (
+          request.auth.token.firebase.sign_in_provider == 'phone' &&
+          'phone_number' in request.auth.token &&
+          request.auth.token.phone_number is string &&
+          request.auth.token.phone_number.size() >= 6
+        )
+      );
     }
 
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email', 'name', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'email', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phoneNumber', 'name', 'createdAt', 'updatedAt'])
         && data.uid is string
         && data.uid == request.auth.uid
         && data.email is string
         && data.email.size() <= 320
+        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 32))
         && data.name is string
         && data.name.size() <= 120
         && data.createdAt is timestamp
@@ -89,6 +98,25 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserQuota(data) {
+      return data.keys().hasAll(['uid', 'date', 'count', 'dailyLimit', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'date', 'count', 'dailyLimit', 'updatedAt'])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.count is int
+        && data.count >= 0
+        && data.count <= 500
+        && data.dailyLimit is int
+        && data.dailyLimit >= 1
+        && data.dailyLimit <= 500
+        && data.updatedAt is timestamp;
+    }
+
     // Users collection: strict PII isolation
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
@@ -104,14 +132,14 @@ service cloud.firestore {
         && isValidUser(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phoneNumber', 'updatedAt'])
         && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
       allow delete: if false;
     }
 
     // Circuit & PCB projects: scoped per Google-authenticated owner
     match /projects/{projectId} {
-      allow get: if isValidId(projectId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow get: if isValidId(projectId) && isSignedIn() && (resource == null || existing().ownerId == request.auth.uid);
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isValidId(projectId)
         && isVerifiedUser()
@@ -131,7 +159,7 @@ service cloud.firestore {
 
     // AllvaCreator 3D lab projects: scoped per Google-authenticated owner
     match /allvacreator_projects/{projectId} {
-      allow get: if isValidId(projectId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow get: if isValidId(projectId) && isSignedIn() && (resource == null || existing().ownerId == request.auth.uid);
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isValidId(projectId)
         && isVerifiedUser()
@@ -163,6 +191,27 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['messages', 'creatorMessages', 'updatedAt'])
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(userId) && isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Per-user AI daily quota tracking: strict owner isolation
+    match /user_quotas/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isSignedIn()
+        && request.auth.uid == userId
+        && isValidUserQuota(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().count <= 1;
+      allow update: if isValidId(userId)
+        && isSignedIn()
+        && request.auth.uid == userId
+        && isValidUserQuota(incoming())
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'count', 'dailyLimit', 'updatedAt'])
+        && (incoming().date != existing().date || incoming().count >= existing().count)
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
   }
 }

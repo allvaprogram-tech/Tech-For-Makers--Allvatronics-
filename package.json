@@ -22,6 +22,7 @@
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "firebase": "^12.14.0",
+    "firebase-admin": "^14.7.0",
     "jsdom": "^29.1.1",
     "jspdf": "^4.2.1",
     "konva": "^10.3.0",
@@ -35,7 +36,6 @@
     "three": "^0.169.0",
     "three-stdlib": "^2.36.1",
     "uuid": "^14.0.0",
-    
     "zustand": "4.5.5"
   },
   "devDependencies": {

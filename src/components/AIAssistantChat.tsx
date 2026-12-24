@@ -40,7 +40,7 @@ const CodeBlock = ({ inline, className, children, ...props }: any) => {
   return <code className="bg-black/30 px-1.5 py-0.5 rounded text-teal-300 font-mono text-xs border border-white/5" {...props}>{children}</code>;
 };
 
-export function AIAssistantChat({ onClose, inline, onAddParts }: { onClose: () => void, inline?: boolean, onAddParts?: (parts: any[], replace?: boolean, projectName?: string) => void }) {
+export function AIAssistantChat({ onClose, inline, onAddParts }: { onClose: () => void, inline?: boolean, onAddParts?: (parts: any[], replace?: boolean, projectName?: string, isPartial?: boolean) => void }) {
   const {
     setMode,
     setIs3DView,
@@ -56,12 +56,15 @@ export function AIAssistantChat({ onClose, inline, onAddParts }: { onClose: () =
     clearChatHistory,
     sendChatMessage,
     convertPhotoFromChat,
+    language,
   } = useEditor();
 
   const ctx = onAddParts ? 'creator' : 'electronics';
   const messages = ctx === 'creator' ? creatorChatMessages : chatMessages;
   const setMessages = ctx === 'creator' ? setCreatorChatMessages : setChatMessages;
   const isWorking = aiWorking[ctx];
+  const lastMsg = messages[messages.length - 1];
+  const isStreamingReply = isWorking && lastMsg?.sender === 'ai' && Boolean(lastMsg.text && lastMsg.text !== '...');
 
   const [showPhotoConverter, setShowPhotoConverter] = useState(false);
   const [converterInitialImage, setConverterInitialImage] = useState<string | null>(null);
@@ -132,20 +135,20 @@ export function AIAssistantChat({ onClose, inline, onAddParts }: { onClose: () =
 
   return (
     <div className={`flex flex-col ${inline ? "h-full w-full" : "h-[40vh] md:h-full bg-[#16161a] border-t md:border-t-0 md:border-r border-[#2d2d33] w-full md:w-80 shrink-0 shadow-2xl relative z-40 rounded-t-xl md:rounded-none"}`}>
-      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2d2d33] bg-[#121215] rounded-t-xl md:rounded-none">
-        <div className="flex items-center text-teal-400">
-          <Sparkles className="w-4 h-4 mr-2 shrink-0" />
-          <h3 className="text-sm font-bold tracking-wide">
-            {onAddParts ? "Allva AI" : "Assistente IA"}
+      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2d2d33] bg-[#121215] rounded-t-xl md:rounded-none gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Sparkles className="w-4 h-4 text-teal-400 shrink-0" />
+          <h3 className="text-sm font-bold tracking-wide text-teal-400 truncate">
+            {onAddParts ? "Allva AI" : (language === 'en' ? "AI Assistant" : "Assistente IA")}
           </h3>
           {isWorking && (
-            <span className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-teal-500/15 text-teal-300 rounded border border-teal-500/30">
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-300 shrink-0">
               <Loader2 className="w-3 h-3 animate-spin" />
-              IA trabalhando
+              <span>{language === 'en' ? "Streaming" : "Gerando"}</span>
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2 shrink-0">
           {!onAddParts && (
             <button
               onClick={() => {
@@ -245,15 +248,12 @@ export function AIAssistantChat({ onClose, inline, onAddParts }: { onClose: () =
             </div>
           </div>
         ))}
-        {isWorking && (
+        {isWorking && !isStreamingReply && (
           <div className="flex justify-start">
-            <div className="bg-[#2d2d33] text-teal-300 rounded-lg px-3.5 py-2.5 rounded-tl-none border border-teal-500/30 flex items-center gap-2.5 shadow-sm">
+            <div className="bg-[#2d2d33] text-teal-300 rounded-lg px-3.5 py-2 rounded-tl-none border border-teal-500/30 flex items-center gap-2 shadow-sm">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-400" />
-              <span className="text-xs font-medium">Allva AI trabalhando...</span>
-              <span className="flex items-center space-x-1">
-                <span className="w-1.5 h-1.5 bg-teal-400 rounded-full animate-bounce"></span>
-                <span className="w-1.5 h-1.5 bg-teal-400 rounded-full animate-bounce" style={{ animationDelay: '0.15s' }}></span>
-                <span className="w-1.5 h-1.5 bg-teal-400 rounded-full animate-bounce" style={{ animationDelay: '0.3s' }}></span>
+              <span className="text-xs font-medium">
+                {language === 'en' ? 'Building 3D geometry in real time...' : 'Modelando em tempo real...'}
               </span>
             </div>
           </div>
@@ -312,7 +312,7 @@ export function AIAssistantChat({ onClose, inline, onAddParts }: { onClose: () =
                   onClick={() => handleConvertPhotoToCircuit(attachedImage, inputValue.trim())}
                   className="w-full py-2 px-3 bg-gradient-to-r from-teal-600 via-emerald-600 to-blue-600 hover:from-teal-500 hover:to-blue-500 text-white rounded text-xs font-bold flex items-center justify-center gap-1.5 shadow-md shadow-teal-500/20 transition active:scale-98"
                 >
-                  <Sparkles className="w-4 h-4 text-teal-200 animate-pulse" />
+                  <Sparkles className="w-4 h-4 text-teal-200" />
                   Desenhar Circuito na Tela (Esquemático & PCB 2D/3D)
                 </button>
               )}

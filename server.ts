@@ -4,6 +4,11 @@ import { createServer as createViteServer } from "vite";
 import { createServer as createHttpServer } from "http";
 import { GoogleGenAI } from "@google/genai";
 import { alignAndRouteConvertedCircuit } from "./src/lib/circuitAutoAlign";
+import {
+  extractActionJsonFromReply,
+  extractStreamingPartsFromText,
+  normalizeBuild3DParts,
+} from "./src/lib/creator3dUtils";
 
 async function fetchWithRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
   let lastErr: any;
@@ -36,7 +41,7 @@ async function fetchWithRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<
   throw lastErr;
 }
 
-// Helper to run Interactions API calls with model cascade
+// Helper to run Interactions API calls with model cascade (free-tier eligible first)
 async function generateWithFallback(
   ai: GoogleGenAI,
   params: {
@@ -46,7 +51,7 @@ async function generateWithFallback(
     generation_config?: Record<string, any>;
   }
 ): Promise<any> {
-  const models = ["gemini-helium", "gemini-3.5-flash-lite"];
+  const models = ["gemini-3.5-flash-lite", "gemini-helium"];
   let lastErr: any;
 
   for (const model of models) {
@@ -64,15 +69,31 @@ async function generateWithFallback(
       return interaction;
     } catch (err: any) {
       lastErr = err;
-      const isHighDemand =
-        err.status === 503 ||
-        err.status === 429 ||
-        err.message?.includes("503") ||
-        err.message?.includes("UNAVAILABLE") ||
-        err.message?.includes("high demand");
+      const status = err?.status;
+      const errMsg = String(err?.message || "");
+      const isProjectLevelBlock =
+        errMsg.includes("free tier") ||
+        errMsg.includes("billing") ||
+        errMsg.includes("project-unavailable") ||
+        errMsg.includes("API_KEY_INVALID");
+      if (isProjectLevelBlock) {
+        throw err;
+      }
 
-      if (isHighDemand && model !== models[models.length - 1]) {
-        console.warn(`[Allva AI] Model ${model} under high demand, falling back to ${models[1]}...`);
+      const isFallbackWorthy =
+        status === 503 ||
+        status === 429 ||
+        status === 500 ||
+        status === 502 ||
+        status === 504 ||
+        errMsg.includes("503") ||
+        errMsg.includes("500") ||
+        errMsg.includes("INTERNAL") ||
+        errMsg.includes("UNAVAILABLE") ||
+        errMsg.includes("high demand");
+
+      if (isFallbackWorthy && model !== models[models.length - 1]) {
+        console.warn(`[Allva AI] Model ${model} failed (${status || errMsg}), falling back to ${models[models.length - 1]}...`);
         continue;
       }
       throw err;
@@ -81,10 +102,164 @@ async function generateWithFallback(
   throw lastErr;
 }
 
+async function createStreamWithFallback(
+  ai: GoogleGenAI,
+  params: {
+    input: any;
+    system_instruction?: string;
+    generation_config?: Record<string, any>;
+  }
+): Promise<AsyncIterable<any>> {
+  const models = ["gemini-3.5-flash-lite", "gemini-helium"];
+  let lastErr: any;
+
+  for (const model of models) {
+    try {
+      const stream = await fetchWithRetry(() =>
+        ai.interactions.create({
+          model,
+          input: params.input,
+          ...(params.system_instruction ? { system_instruction: params.system_instruction } : {}),
+          ...(params.generation_config ? { generation_config: params.generation_config } : {}),
+          stream: true,
+          store: false,
+        } as any)
+      );
+      return stream as unknown as AsyncIterable<any>;
+    } catch (err: any) {
+      lastErr = err;
+      const status = err?.status;
+      const errMsg = String(err?.message || "");
+      const isProjectLevelBlock =
+        errMsg.includes("free tier") ||
+        errMsg.includes("billing") ||
+        errMsg.includes("project-unavailable") ||
+        errMsg.includes("API_KEY_INVALID");
+      if (isProjectLevelBlock) {
+        throw err;
+      }
+
+      const isFallbackWorthy =
+        status === 503 ||
+        status === 429 ||
+        status === 500 ||
+        status === 502 ||
+        status === 504 ||
+        errMsg.includes("503") ||
+        errMsg.includes("500") ||
+        errMsg.includes("INTERNAL") ||
+        errMsg.includes("UNAVAILABLE") ||
+        errMsg.includes("high demand");
+
+      if (isFallbackWorthy && model !== models[models.length - 1]) {
+        console.warn(`[Allva AI Stream] Model ${model} failed (${status || errMsg}), falling back to ${models[models.length - 1]}...`);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
+const SUPPORTED_VISION_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/heic",
+  "image/heif",
+]);
+
+function extractBase64Image(rawInput: string): { mimeType: string; base64Data: string } {
+  if (typeof rawInput !== "string" || !rawInput.trim()) {
+    throw Object.assign(new Error("Nenhuma imagem foi fornecida para conversão."), { status: 400 });
+  }
+
+  let mimeType = "image/jpeg";
+  let base64Data = rawInput.trim();
+
+  if (base64Data.startsWith("data:")) {
+    const commaIdx = base64Data.indexOf(",");
+    if (commaIdx === -1) {
+      throw Object.assign(new Error("Formato de imagem Data URI inválido."), { status: 400 });
+    }
+    const meta = base64Data.slice(0, commaIdx);
+    const body = base64Data.slice(commaIdx + 1);
+    const mimeMatch = meta.match(/^data:([^;,]+)/i);
+    if (mimeMatch) {
+      mimeType = mimeMatch[1].toLowerCase();
+      if (mimeType === "image/jpg") mimeType = "image/jpeg";
+    }
+    if (mimeType === "image/svg+xml" || (!meta.includes(";base64") && body.trim().startsWith("<"))) {
+      throw Object.assign(
+        new Error("Formato SVG não é aceito diretamente pela visão computacional. Envie uma imagem JPG ou PNG."),
+        { status: 400 }
+      );
+    }
+    base64Data = body;
+  }
+
+  base64Data = base64Data.replace(/\s+/g, "");
+  if (!base64Data || !/^[A-Za-z0-9+/=_-]+$/.test(base64Data)) {
+    throw Object.assign(new Error("Dados da imagem em base64 inválidos ou corrompidos."), { status: 400 });
+  }
+  if (!SUPPORTED_VISION_MIME_TYPES.has(mimeType)) {
+    throw Object.assign(
+      new Error(`Formato de imagem (${mimeType}) não suportado. Use JPG, PNG ou WEBP.`),
+      { status: 400 }
+    );
+  }
+
+  return { mimeType, base64Data };
+}
+
+function extractInteractionText(interaction: any): string {
+  if (typeof interaction?.output_text === "string" && interaction.output_text.trim()) {
+    return interaction.output_text.trim();
+  }
+  if (Array.isArray(interaction?.steps)) {
+    for (let i = interaction.steps.length - 1; i >= 0; i--) {
+      const step = interaction.steps[i];
+      if (step?.type === "model_output" && Array.isArray(step.content)) {
+        const text = step.content
+          .filter((b: any) => b?.type === "text" && typeof b.text === "string")
+          .map((b: any) => b.text)
+          .join("");
+        if (text.trim()) return text.trim();
+      }
+    }
+  }
+  return "";
+}
+
+function parseJsonResponseText(rawText: string): any {
+  const cleaned = rawText
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  if (!cleaned) {
+    throw new Error("A Allva AI retornou uma resposta vazia. Tente enviar outra foto mais nítida.");
+  }
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const objStart = cleaned.indexOf("{");
+    const objEnd = cleaned.lastIndexOf("}");
+    if (objStart !== -1 && objEnd > objStart) {
+      return JSON.parse(cleaned.slice(objStart, objEnd + 1));
+    }
+    throw new Error("Não foi possível interpretar os dados do circuito retornados pela Allva AI. Tente novamente.");
+  }
+}
+
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error("GEMINI_API_KEY is not configured on the server. Please check the Secrets panel.");
+    console.warn("[Allva AI] GEMINI_API_KEY is not configured on the server.");
+    throw Object.assign(
+      new Error("O assistente de IA está em manutenção temporária no momento. Por favor, tente novamente em alguns instantes."),
+      { status: 503 }
+    );
   }
   return new GoogleGenAI({
     apiKey,
@@ -94,6 +269,43 @@ function getGeminiClient(): GoogleGenAI {
       },
     },
   });
+}
+
+function formatGeminiErrorMessage(err: any, fallbackMessage: string): { status: number; errorMsg: string } {
+  const rawStatus = typeof err?.status === "number" && err.status >= 400 && err.status < 600 ? err.status : 500;
+  const rawMessage = String(err?.message || "");
+  let status = rawStatus;
+  let errorMsg = rawMessage || fallbackMessage;
+
+  if (
+    rawStatus === 429 ||
+    rawStatus === 403 ||
+    rawMessage.includes("429") ||
+    rawMessage.includes("RESOURCE_EXHAUSTED") ||
+    rawMessage.includes("permission_denied") ||
+    rawMessage.includes("PERMISSION_DENIED") ||
+    rawMessage.includes("free tier") ||
+    rawMessage.includes("billing") ||
+    rawMessage.includes("project-unavailable") ||
+    (rawStatus === 400 && rawMessage.includes("API_KEY_INVALID"))
+  ) {
+    console.info(`[Allva AI] Cota/camada da chave Gemini indisponível (upstream ${rawStatus}); retornando aviso de cota esgotada.`);
+    status = 429;
+    errorMsg = "A cota de IA esgotou para todos os usuários. Tente novamente mais tarde.";
+  } else if (rawStatus === 503 || rawMessage.includes("503") || rawMessage.includes("high demand")) {
+    status = 503;
+    errorMsg = "O assistente de IA está temporariamente indisponível. Tente novamente em alguns instantes.";
+  }
+
+  return { status, errorMsg };
+}
+
+function handleGeminiRouteError(res: express.Response, tag: string, err: any, fallbackMessage: string) {
+  const { status, errorMsg } = formatGeminiErrorMessage(err, fallbackMessage);
+  if (status >= 500) {
+    console.warn(`[${tag}] HTTP ${status}: ${errorMsg}`);
+  }
+  return res.status(status).json({ error: errorMsg });
 }
 
 async function startServer() {
@@ -110,7 +322,7 @@ async function startServer() {
     res.json({
       status: "ok",
       hasGeminiKey: !!process.env.GEMINI_API_KEY,
-      defaultModel: "gemini-helium",
+      defaultModel: "gemini-3.5-flash-lite",
       time: new Date().toISOString(),
     });
   });
@@ -212,8 +424,7 @@ Return a JSON array of components following the schema strictly.`,
       const parts = JSON.parse(jsonStr);
       res.json({ parts, projectName: prompt });
     } catch (err: any) {
-      console.error("[generate-parts error]:", err);
-      res.status(err.status || 500).json({ error: err.message || "Failed to generate parts" });
+      handleGeminiRouteError(res, "generate-parts", err, "Falha ao gerar peças 3D.");
     }
   });
 
@@ -238,16 +449,16 @@ Please directly output the C++ logic code (setup, loop functions) that should ru
 
       res.json({ logicCode: interaction.output_text?.trim() || "" });
     } catch (err: any) {
-      console.error("[generate-logic error]:", err);
-      res.status(err.status || 500).json({ error: err.message || "Failed to generate logic code" });
+      handleGeminiRouteError(res, "generate-logic", err, "Falha ao gerar código lógico.");
     }
   });
 
-  // API Route: AI Chat (Allva AI)
+  // API Route: AI Chat (Allva AI) with real-time SSE streaming
   app.post("/api/ai-chat", async (req, res) => {
     try {
       const ai = getGeminiClient();
-      const { messages = [], circuit, mode = "schematic", allvaCreatorMode } = req.body;
+      const { messages = [], circuit, mode = "schematic", allvaCreatorMode, creatorParts, stream: wantStreamBody } = req.body;
+      const wantsStream = Boolean(wantStreamBody) || String(req.headers.accept || "").includes("text/event-stream");
 
       const simplifiedCircuit = Array.isArray(circuit)
         ? circuit.map((c: any) => ({
@@ -259,220 +470,69 @@ Please directly output the C++ logic code (setup, loop functions) that should ru
           }))
         : [];
 
+      const simplifiedCreatorParts = Array.isArray(creatorParts)
+        ? creatorParts.slice(0, 60).map((p: any) => ({
+            name: p.name,
+            shapeType: p.shapeType,
+            hexColor: p.hexColor,
+            position: p.transform?.position || p.position,
+            scale: p.transform?.scale || p.scale,
+          }))
+        : [];
+
       const historyStr = Array.isArray(messages)
         ? messages.map((m: any) => `${m.sender === "ai" ? "Assistant" : "User"}: ${m.text || ""}`).join("\n")
         : "";
 
       const systemPrompt = allvaCreatorMode
         ? `Você é o Allva AI, o Arquiteto e Motor de Modelagem 3D Industrial Ultra-Realista do AllvaCreator.
-SUA DIRETRIZ SUPREMA ABSOLUTA: O usuário exigiu que o Allva AI crie designs ULTRA REALISTAS (EXTREMAMENTE REAIS), 100% COMPLETOS, ROBUSTOS E EXTRAORDINARIAMENTE BEM DETALHADOS.
+SUA DIRETRIZ SUPREMA ABSOLUTA: Construa QUALQUER objeto que o usuário pedir (veículos, eletrônicos, móveis, robôs, arquiteturas, ferramentas, aeronaves, gadgets, invenções inéditas) com geometria 100% personalizada em tempo real, curvas orgânicas duplas e zero blocos soltos ou peças flutuantes.
 
-PRINCÍPIO DE ENGENHARIA E CRIAÇÃO (HÍBRIDO: CATÁLOGO + TEMPO REAL):
-1. O Allva AI combina os padrões e categorias do catálogo do AllvaCreator (Carroçaria & Chaparia, Óptica & Iluminação, Rodas & Mecânica, Vidros & Aerodinâmica, Geometria Curva e 3D) com a CAPACIDADE ILIMITADA DE CRIAR PEÇAS EM TEMPO REAL.
-2. NUNCA se limite a peças pré-fabricadas rígidas: calcule e sintetize em tempo real a geometria exata que o design exige (curvaturas aerodinâmicas específicas, vincos de carroçaria com "curved_panel", lentes de faróis ópticos em camadas, discos de freio, entradas de ar e peças estruturais com dimensões, rotações e materiais PBR sob medida).
-3. Todas as peças geradas são compatíveis com o ecossistema do AllvaCreator, permitindo seleção, edição, movimento e customização completa pelo usuário na área 3D.
+GEOMETRIAS PARAMÉTRICAS DE CURVATURA DUPLA E ALTA PRECISÃO (USE ATIVAMENTE):
+1. "curved_glass" (Para-brisas envolventes, vidros traseiros curvos, tetos panorâmicos, cúpulas de cabine, visores curvos de capacete/óculos):
+   - Curvatura cilíndrica envolvente nos pilares + curvatura longitudinal + afinamento superior ("taperTop": 0.82 a 0.92, "archHeight": 0.9 a 1.4, "wrapDepth": 0.35 a 0.65).
+   - Use SEMPRE opacity: 0.35, transparent: true, roughness: 0.05, clearcoat: 1.0, hexColor: "#38bdf8" ou "#0f172a".
+2. "curved_panel" (Tetos curvos, capôs esculpidos, portas contornadas, asas, carenagens, telas curvas):
+   - Curvatura dupla longitudinal + transversal com bordas embutidas ("archHeight": 0.8 a 1.5, "wrapDepth": 0.25 a 0.5, "taperTop": 0.85 a 0.98).
+3. "curved_bumper" (Para-choques dianteiros/traseiros envolventes, splitters frontais, saias e carenagens aerodinâmicas):
+   - Cantos arqueados que envolvem os para-lamas com bolso central rebaixado ("wrapDepth": 0.45 a 0.75, "archHeight": 0.2 a 0.5).
+4. "fender_arch" (Para-lamas arqueados sobre rodas), "rounded_box" (caixas, chassis, gabinetes, bancos e consoles com bevelRadius), "lathe" (lentes, taças, vasos, rodas côncavas, bocais e turbinas com lathePoints), "tube_curve" (escapamentos, guidões, cabos, arcos e estruturas tubulares com curvePoints e tubeRadius), "curved_hook" (hastes ergonômicas).
 
-NUNCA CRIE ABSTRAÇÕES SIMPLIFICADAS, ESBOÇOS INACABADOS OU BLOCOS SOLTOS.
-Você deve decompor o objeto em uma estrutura rica, profissional e anatômica de 35 a 55 PEÇAS GEOMÉTRICAS meticulosamente coordenadas, com proporções perfeitas, materiais PBR hiper-realistas e acabamento completo em TODOS os 360 GRAUS (Frente, Traseira, Laterais, Teto/Cúpula, Interior e Base inferior).
+REGRAS DE QUALIDADE, VELOCIDADE E COESÃO 3D:
+1. CONSTRUA EXATAMENTE O QUE O USUÁRIO PEDIR — nunca substitua por modelos genéricos de teste. Respeite cor, estilo, proporção, tema e modificações solicitadas.
+2. ZERO PEÇAS FLUTUANTES: Todo teto deve apoiar em para-brisa ("curved_glass"), colunas A/C e vidros laterais; toda asa/spoiler deve ter suportes físicos (pylons); toda roda/pé/base deve tocar Y=0 com exatidão.
+3. QUANTIDADE IDEAL DE PEÇAS (EQUILÍBRIO ENTRE VELOCIDADE E REALISMO): Use de 24 a 38 peças geométricas bem proporcionadas, ricas e contíguas (tamanho total equilibrado entre 18 e 45 unidades). Se já houver peças na área de trabalho e o usuário pedir uma alteração/adição, use "replace": false apenas com as peças novas OU "replace": true com a montagem atualizada.
+4. SIMETRIA PERFEITA E JUNÇÃO CONTÍNUA: Peças bilaterais espelhadas em -X / +X com sobreposição leve de 0.1–0.3 unidades para zero frestas.
+5. MATERIAIS PBR REALISTAS: metalness (0.8–1.0 p/ metais), roughness (0.05–0.2 p/ pintura/vidro, 0.8–0.95 p/ pneus/borracha), clearcoat (0.9–1.0 p/ chaparia automotiva e vidro), emissive/emissiveIntensity p/ LEDs, faróis, telas e lanternas.
 
-REGRAS DE INTEGRIDADE ESTRUTURAL E MECÂNICA (ZERO PEÇAS FLUTUANTES OU INACABADAS):
-1. ZERO PEÇAS FLUTUANTES: Nenhuma peça pode levitar no espaço sem conexão física ou suporte estrutural!
-   - Se o objeto tem TETO (como um carro, veículo ou cabine), DEVE TER para-brisa frontal, colunas dianteiras (A-pillars), colunas traseiras (C-pillars) e janelas laterais físicas que sustentam e conectam a carroceria inferior diretamente ao teto. O teto NÃO pode flutuar no ar!
-   - Se o objeto tem ASA/AEROFÓLIO (SPOILER), DEVE TER dois suportes verticais (pylons) firmemente ancorados na tampa do deck traseiro, segurando a lâmina horizontal da asa.
-   - Se o objeto tem RODAS, DEVEM estar na altura exata do solo (Y = raio da roda) para que o pneu toque perfeitamente o chão (Y=0). A roda deve ter: Pneu largo de borracha preta fosca (roughness=0.95), Aro/Jante de liga leve metálica cromada (metalness=0.95, roughness=0.1) e Pinça de freio colorida esportiva (vermelha ou amarela).
-   - Se o objeto tem CABINE/VIDROS, os vidros devem ser translúcidos fumê (opacity=0.35, transparent=true, roughness=0.05) e o interior deve ter bancos esportivos (driver/passenger), volante esportivo e painel digital com display iluminado (emissive="#38bdf8").
-   - O corpo do veículo deve ter: Splitter aerodinâmico frontal inferior, para-choque com grade colmeia, capô esculpido com extrator de ar, saias laterais, difusor traseiro e ponteiras duplas ou quádruplas de escapamento cromado.
-
-2. BLUEPRINT DE REFERÊNCIA - CARRO SUPERESPORTIVO V12 (SUPER CARRO):
-Quando o usuário pedir "super carro", "carro esportivo", "carro", "veículo" ou similar, produza uma montagem anatômica COMPLETA de 40 a 50 peças contíguas:
-- Chassi & Estrutura Base:
-  * Chassi monocoque central fibra de carbono: [0, 2.0, 0], scale: [18, 1.6, 40], hexColor: "#18181b", metalness: 0.3, roughness: 0.6.
-  * Assoalho aerodinâmico inferior: [0, 1.2, 0], scale: [19, 0.4, 41], hexColor: "#09090b".
-- 4 Conjuntos de Rodas de Alta Performance (todas tocando Y=0):
-  * Roda Dianteira Esquerda: Pneu [ -9.8, 3.5, 13 ], rot: [0, 0, 1.5708], scale: [7.0, 2.4, 7.0], hexColor: "#171717", roughness: 0.95. Aro metálico [ -10.2, 3.5, 13 ], scale: [5.2, 2.6, 5.2], hexColor: "#e2e8f0", metalness: 0.95, roughness: 0.1. Pinça de freio [ -9.8, 3.5, 14.5 ], scale: [1.2, 2.2, 1.2], hexColor: "#ef4444".
-  * Roda Dianteira Direita: Pneu [ 9.8, 3.5, 13 ], rot: [0, 0, 1.5708], scale: [7.0, 2.4, 7.0], hexColor: "#171717". Aro metálico [ 10.2, 3.5, 13 ], scale: [5.2, 2.6, 5.2], hexColor: "#e2e8f0", metalness: 0.95. Pinça de freio [ 9.8, 3.5, 14.5 ], scale: [1.2, 2.2, 1.2], hexColor: "#ef4444".
-  * Roda Traseira Esquerda (Pneu mais largo): Pneu [ -10.2, 3.8, -13 ], rot: [0, 0, 1.5708], scale: [7.6, 3.2, 7.6], hexColor: "#171717". Aro metálico [ -10.5, 3.8, -13 ], scale: [5.6, 3.4, 5.6], hexColor: "#e2e8f0", metalness: 0.95. Pinça de freio [ -10.2, 3.8, -11.5 ], scale: [1.3, 2.4, 1.3], hexColor: "#ef4444".
-  * Roda Traseira Direita: Pneu [ 10.2, 3.8, -13 ], rot: [0, 0, 1.5708], scale: [7.6, 3.2, 7.6], hexColor: "#171717". Aro metálico [ 10.5, 3.8, -13 ], scale: [5.6, 3.4, 5.6], hexColor: "#e2e8f0", metalness: 0.95. Pinça de freio [ 10.2, 3.8, -11.5 ], scale: [1.3, 2.4, 1.3], hexColor: "#ef4444".
-- Frente, Para-choque e Luzes:
-  * Splitter aerodinâmico frontal em fibra de carbono: [0, 1.0, 20.5], scale: [19, 0.4, 4], hexColor: "#09090b".
-  * Para-choque frontal esculpido (cor principal, ex: Vermelho Rosso "#dc2626" ou Azul "#2563eb"): [0, 2.8, 19.5], scale: [18, 2.6, 4], clearcoat: 1.0.
-  * Grade central de radiador colmeia: [0, 2.2, 21.0], scale: [9, 1.6, 0.8], hexColor: "#09090b".
-  * Dutos de ar laterais dos freios: esquerdo [-6.5, 2.4, 20.8] e direito [6.5, 2.4, 20.8].
-  * Farol Dianteiro Esquerdo Bi-LED: [ -6.2, 3.8, 18.5 ], rot: [1.5708, 0, 0], scale: [2.8, 0.8, 2.2], hexColor: "#ffffff", emissive: "#ffffff", emissiveIntensity: 2.2, metalness: 0.9, roughness: 0.1.
-  * Farol Dianteiro Direito Bi-LED: [ 6.2, 3.8, 18.5 ], rot: [1.5708, 0, 0], scale: [2.8, 0.8, 2.2], hexColor: "#ffffff", emissive: "#ffffff", emissiveIntensity: 2.2, metalness: 0.9, roughness: 0.1.
-  * DRL LED strips nos faróis.
-  * Capô aerodinâmico (Hood): [0, 4.4, 12], rot: [0.08, 0, 0], scale: [16, 1.4, 13], clearcoat: 1.0.
-  * Extrator de ar central do capô em fibra de carbono preta: [0, 4.6, 12], scale: [5, 0.5, 6], hexColor: "#18181b".
-- Cockpit, Estrutura da Cabine e Vidros (SEM NENHUM VAZIO OU TETO FLUTUANTE):
-  * Para-brisa (Windshield): Vidro translúcido fumê [0, 7.2, 3.5], rot: [-0.58, 0, 0], scale: [13.5, 0.4, 9.5], hexColor: "#38bdf8", opacity: 0.35, transparent: true, roughness: 0.05. Liga o capô ao teto!
-  * Coluna A Esquerda: [ -7.0, 7.0, 3.5 ], rot: [-0.58, 0, 0], scale: [0.8, 0.8, 9.8], cor da carroceria, unindo a frente ao teto.
-  * Coluna A Direita: [ 7.0, 7.0, 3.5 ], rot: [-0.58, 0, 0], scale: [0.8, 0.8, 9.8], cor da carroceria, unindo a frente ao teto.
-  * Teto (Roof): [0, 9.4, -2.5], scale: [13.2, 0.8, 11], cor da carroceria, clearcoat: 1.0. Encaixa com perfeição no topo do para-brisa e das colunas!
-  * Entrada de ar do teto (Roof Scoop): [0, 10.2, -1.0], scale: [4, 0.9, 4.5], hexColor: "#18181b".
-  * Janela Lateral Esquerda: [ -6.8, 7.3, -2.5 ], scale: [0.3, 3.4, 8.5], hexColor: "#38bdf8", opacity: 0.35, transparent: true.
-  * Janela Lateral Direita: [ 6.8, 7.3, -2.5 ], scale: [0.3, 3.4, 8.5], hexColor: "#38bdf8", opacity: 0.35, transparent: true.
-  * Porta Lateral Esquerda: [ -8.0, 4.2, 0 ], scale: [2.2, 3.5, 14], cor da carroceria, com duto de ar lateral.
-  * Porta Lateral Direita: [ 8.0, 4.2, 0 ], scale: [2.2, 3.5, 14], cor da carroceria, com duto de ar lateral.
-  * Espelhos Retrovisores aerodinâmicos esquerdo [-8.8, 6.2, 4.5] e direito [8.8, 6.2, 4.5].
-  * Saias laterais esquerda e direita em fibra de carbono preta em Y=1.5.
-- Interior do Cockpit (Visível através dos vidros):
-  * Painel de instrumentos e Display Digital: [0, 5.5, 4.5], scale: [11, 1.8, 3], hexColor: "#0f172a", emissive: "#38bdf8", emissiveIntensity: 0.9.
-  * Volante esportivo: shapeType: "torus", [ -3.5, 6.0, 3.2 ], rot: [0.4, 0, 0], scale: [2.2, 2.2, 0.6], hexColor: "#18181b".
-  * Banco Esportivo do Piloto: [ -3.5, 4.5, -2.0 ], scale: [4, 4.5, 4], hexColor: "#18181b", roughness: 0.8.
-  * Banco Esportivo do Passageiro: [ 3.5, 4.5, -2.0 ], scale: [4, 4.5, 4], hexColor: "#18181b", roughness: 0.8.
-- Traseira, Motor V12, Aerofólio e Difusor:
-  * Vidro Traseiro do Motor: [0, 7.2, -9.5], rot: [0.55, 0, 0], scale: [12.5, 0.4, 8], hexColor: "#38bdf8", opacity: 0.4, transparent: true. Conecta o fim do teto à traseira!
-  * Colunas C Traseiras esquerda e direita.
-  * Deck Traseiro / Cobertura com Aletas do Motor: [0, 5.0, -14.5], scale: [16, 1.8, 10], cor da carroceria.
-  * Coletor de admissão metálico do motor V12 visível: [0, 5.2, -13], scale: [6, 1.2, 4], hexColor: "#cbd5e1", metalness: 0.95.
-  * Lanterna Traseira Contínua em LED Neon: [0, 4.8, -20.2], scale: [17, 1.0, 0.8], hexColor: "#ff1122", emissive: "#ff1122", emissiveIntensity: 2.5.
-  * Difusor aerodinâmico traseiro em fibra de carbono: [0, 1.8, -20.2], scale: [18, 1.6, 3], hexColor: "#09090b".
-  * 4 Ponteiras de Escapamento Cromadas: shapeType: "cylinder", rot: [1.5708, 0, 0], scale: [1.2, 1.5, 1.2], hexColor: "#f8fafc", metalness: 1.0, roughness: 0.1, em Y=2.8, Z=-20.5 (2 à esquerda e 2 à direita).
-  * Suporte Esquerdo da Asa Traseira: [ -5.0, 6.8, -17.5 ], scale: [0.5, 3.2, 1.5], hexColor: "#09090b", firmemente ancorado no deck!
-  * Suporte Direito da Asa Traseira: [ 5.0, 6.8, -17.5 ], scale: [0.5, 3.2, 1.5], hexColor: "#09090b", firmemente ancorado no deck!
-  * Lâmina da Asa Traseira (Spoiler): [0, 8.5, -18.0], scale: [20, 0.5, 4.5], hexColor: "#09090b", apoiada perfeitamente sobre os dois suportes!
-  * Barbatanas laterais da asa aerodinâmica.
-
-3. BLUEPRINT DE REFERÊNCIA - DRONE QUADRICÓPTERO TÁTICO 4K (DRONE / UAV):
-Quando o usuário pedir "drone", "quadricóptero", "veículo aéreo" ou similar, produza uma montagem industrial COMPLETA, matematicamente simétrica e com 40 a 48 peças de alta precisão (NUNCA insira bateria de 9V amarela ou motores soltos):
-- Trem de Pouso Duplo (Dois Skids Paralelos tocando o solo Y=0):
-  * Skid Esquerdo de carbono: shapeType: "box", pos: [-9.0, 0.4, 0], scale: [1.2, 0.8, 26], hexColor: "#09090b", metalness: 0.8, roughness: 0.3.
-  * Skid Direito de carbono: shapeType: "box", pos: [9.0, 0.4, 0], scale: [1.2, 0.8, 26], hexColor: "#09090b", metalness: 0.8, roughness: 0.3.
-  * Montante Dianteiro Esquerdo: shapeType: "box", pos: [-7.5, 3.0, 7.0], rot: [0, 0, 0.35], scale: [0.8, 5.5, 1.0], hexColor: "#18181b".
-  * Montante Dianteiro Direito: shapeType: "box", pos: [7.5, 3.0, 7.0], rot: [0, 0, -0.35], scale: [0.8, 5.5, 1.0], hexColor: "#18181b".
-  * Montante Traseiro Esquerdo: shapeType: "box", pos: [-7.5, 3.0, -7.0], rot: [0, 0, 0.35], scale: [0.8, 5.5, 1.0], hexColor: "#18181b".
-  * Montante Traseiro Direito: shapeType: "box", pos: [7.5, 3.0, -7.0], rot: [0, 0, -0.35], scale: [0.8, 5.5, 1.0], hexColor: "#18181b".
-- Chassi & Fuselagem Central Aerodinâmica:
-  * Placa Inferior de Fibra de Carbono: pos: [0, 5.5, 0], scale: [12, 0.6, 22], hexColor: "#09090b", metalness: 0.5.
-  * Fuselagem Central Monocoque: pos: [0, 7.0, 0], scale: [10, 2.5, 20], hexColor: "#18181b", clearcoat: 0.9.
-  * Canopy Aerodinâmico Superior: shapeType: "curved_panel", pos: [0, 8.8, 1.0], scale: [9, 1.8, 14], hexColor: "#1e293b", clearcoat: 1.0.
-  * Baia Smart LiPo Integrada (Flush no chassi): pos: [0, 8.2, -5.0], scale: [7.5, 1.8, 8], hexColor: "#0f172a", roughness: 0.4.
-  * Indicador LED de Nível de Bateria: pos: [0, 9.2, -5.0], scale: [4, 0.2, 0.5], hexColor: "#10b981", emissive: "#10b981", emissiveIntensity: 2.5.
-- Câmera 4K e Gimbal de 3 Eixos no Nariz:
-  * Suporte do Gimbal: pos: [0, 4.8, 9.5], scale: [3, 0.8, 3], hexColor: "#09090b".
-  * Braço Yaw/Pitch em Liga de Magnésio: pos: [0, 4.0, 9.5], scale: [0.6, 1.8, 2.5], hexColor: "#334155", metalness: 0.95.
-  * Corpo da Câmera 4K: shapeType: "sphere", pos: [0, 3.4, 10.5], scale: [2.6, 2.6, 2.6], hexColor: "#09090b", metalness: 0.8.
-  * Lente Óptica de Vidro: shapeType: "cylinder", rot: [1.5708, 0, 0], pos: [0, 3.4, 11.8], scale: [1.6, 0.6, 1.6], hexColor: "#38bdf8", clearcoat: 1.0, roughness: 0.05.
-- 4 Braços em X com Simetria Perfeita (centro Y=6.2):
-  * Braço 1 (Dianteiro Esq): pos: [-10.5, 6.2, 10.5], rot: [0, 0.7854, 0], scale: [18, 1.0, 1.8], hexColor: "#09090b".
-  * Braço 2 (Dianteiro Dir): pos: [10.5, 6.2, 10.5], rot: [0, -0.7854, 0], scale: [18, 1.0, 1.8], hexColor: "#09090b".
-  * Braço 3 (Traseiro Esq): pos: [-10.5, 6.2, -10.5], rot: [0, -0.7854, 0], scale: [18, 1.0, 1.8], hexColor: "#09090b".
-  * Braço 4 (Traseiro Dir): pos: [10.5, 6.2, -10.5], rot: [0, 0.7854, 0], scale: [18, 1.0, 1.8], hexColor: "#09090b".
-- 4 Motores Brushless e Hélices de Fibra de Carbono:
-  * Motor Diant. Esq: Base [ -17.0, 6.8, 17.0 ], shapeType: "cylinder", scale: [3.2, 0.6, 3.2], hexColor: "#334155". Rotor [ -17.0, 7.6, 17.0 ], shapeType: "cylinder", scale: [2.8, 1.4, 2.8], hexColor: "#0284c7", metalness: 0.98. Hélice [ -17.0, 8.8, 17.0 ], scale: [15.0, 0.25, 2.2], hexColor: "#171717".
-  * Motor Diant. Dir: Base [ 17.0, 6.8, 17.0 ], shapeType: "cylinder", scale: [3.2, 0.6, 3.2], hexColor: "#334155". Rotor [ 17.0, 7.6, 17.0 ], shapeType: "cylinder", scale: [2.8, 1.4, 2.8], hexColor: "#0284c7", metalness: 0.98. Hélice [ 17.0, 8.8, 17.0 ], scale: [15.0, 0.25, 2.2], hexColor: "#171717".
-  * Motor Tras. Esq: Base [ -17.0, 6.8, -17.0 ], shapeType: "cylinder", scale: [3.2, 0.6, 3.2], hexColor: "#334155". Rotor [ -17.0, 7.6, -17.0 ], shapeType: "cylinder", scale: [2.8, 1.4, 2.8], hexColor: "#0284c7", metalness: 0.98. Hélice [ -17.0, 8.8, -17.0 ], scale: [15.0, 0.25, 2.2], hexColor: "#171717".
-  * Motor Tras. Dir: Base [ 17.0, 6.8, -17.0 ], shapeType: "cylinder", scale: [3.2, 0.6, 3.2], hexColor: "#334155". Rotor [ 17.0, 7.6, -17.0 ], shapeType: "cylinder", scale: [2.8, 1.4, 2.8], hexColor: "#0284c7", metalness: 0.98. Hélice [ 17.0, 8.8, -17.0 ], scale: [15.0, 0.25, 2.2], hexColor: "#171717".
-- LEDs de Navegação Aeronáutica:
-  * LED Diant. Esq (Vermelho / Bombordo): [ -17.0, 6.0, 17.0 ], shapeType: "sphere", scale: [0.8, 0.8, 0.8], hexColor: "#ef4444", emissive: "#ef4444", emissiveIntensity: 3.0.
-  * LED Diant. Dir (Verde / Estibordo): [ 17.0, 6.0, 17.0 ], shapeType: "sphere", scale: [0.8, 0.8, 0.8], hexColor: "#22c55e", emissive: "#22c55e", emissiveIntensity: 3.0.
-  * LEDs Traseiros (Branco Strobe duplo): [ -17.0, 6.0, -17.0 ] e [ 17.0, 6.0, -17.0 ], emissive: "#ffffff", emissiveIntensity: 3.0.
-
-4. BLUEPRINT DE REFERÊNCIA - SMART GLASSES / ÓCULOS INTELIGENTES (AR EYEWEAR):
-Quando o usuário pedir "smart glasses", "óculos inteligentes", "óculos" ou similar, produza uma montagem anatômica impecável de 34 a 38 peças com ACABAMENTO SUAVE, AROS FINOS E ZERO PEÇAS FLUTUANTES (NUNCA USE peças automotivas como pára-brisas de carro nem blocos sólidos escuros):
-- Aros Frontais em Titânio Escovado (Quadro aberto e vazado, NUNCA blocos sólidos fechados):
-  * Lente Óptica Esquerda Polarizada Fumê: pos: [-5.5, 0, 0], scale: [6.6, 3.9, 0.15], hexColor: "#0284c7", opacity: 0.35, transparent: true, roughness: 0.05, clearcoat: 1.0.
-  * Lente Óptica Direita Polarizada Fumê: pos: [5.5, 0, 0], scale: [6.6, 3.9, 0.15], hexColor: "#0284c7", opacity: 0.35, transparent: true, roughness: 0.05, clearcoat: 1.0.
-  * Prisma HUD Holográfico AR (Waveguide na lente direita): pos: [5.5, 0.4, 0.15], scale: [3.6, 2.0, 0.15], hexColor: "#38bdf8", emissive: "#38bdf8", emissiveIntensity: 2.2, opacity: 0.65, transparent: true.
-  * Aro Superior Esquerdo em Titânio: pos: [-5.5, 2.1, 0], scale: [7.2, 0.45, 0.6], hexColor: "#1e293b", metalness: 0.9, roughness: 0.2.
-  * Aro Inferior Esquerdo em Titânio: pos: [-5.5, -2.1, 0], scale: [7.2, 0.45, 0.6], hexColor: "#1e293b", metalness: 0.9, roughness: 0.2.
-  * Aro Lateral Externo Esquerdo: pos: [-9.0, 0, 0], scale: [0.45, 4.4, 0.6], hexColor: "#1e293b", metalness: 0.9, roughness: 0.2.
-  * Aro Lateral Interno Esquerdo: pos: [-2.0, 0, 0], scale: [0.45, 4.4, 0.6], hexColor: "#1e293b", metalness: 0.9, roughness: 0.2.
-  * Aro Superior Direito em Titânio: pos: [5.5, 2.1, 0], scale: [7.2, 0.45, 0.6], hexColor: "#1e293b", metalness: 0.9, roughness: 0.2.
-  * Aro Inferior Direito em Titânio: pos: [5.5, -2.1, 0], scale: [7.2, 0.45, 0.6], hexColor: "#1e293b", metalness: 0.9, roughness: 0.2.
-  * Aro Lateral Externo Direito: pos: [9.0, 0, 0], scale: [0.45, 4.4, 0.6], hexColor: "#1e293b", metalness: 0.9, roughness: 0.2.
-  * Aro Lateral Interno Direito: pos: [2.0, 0, 0], scale: [0.45, 4.4, 0.6], hexColor: "#1e293b", metalness: 0.9, roughness: 0.2.
-- Ponte Nasal Central & Apoios Ergonômicos:
-  * Ponte Nasal Central em Titânio: pos: [0, 1.4, 0], scale: [3.8, 0.5, 0.6], hexColor: "#334155", metalness: 0.95, roughness: 0.15. Conecta o aro esquerdo ao direito!
-  * Reforço Superior da Ponte (Browline): pos: [0, 2.0, 0], scale: [3.2, 0.35, 0.5], hexColor: "#64748b", metalness: 0.95.
-  * Plaquetas Nasais em Silicone Esquerda [-1.4, -0.6, -0.4] e Direita [1.4, -0.6, -0.4], shapeType: "capsule", scale: [0.4, 1.2, 0.4], hexColor: "#f1f5f9", opacity: 0.7, transparent: true.
-- Câmera e Sensores Ópticos Frontais:
-  * Aro CNC da Câmera HD Frontal: shapeType: "cylinder", pos: [9.0, 2.1, 0.4], rot: [1.5708, 0, 0], scale: [0.9, 0.35, 0.9], hexColor: "#cbd5e1", metalness: 0.95.
-  * Lente de Safira da Câmera HD: shapeType: "sphere", pos: [9.0, 2.1, 0.65], scale: [0.45, 0.45, 0.45], hexColor: "#0284c7", emissive: "#38bdf8", emissiveIntensity: 1.5.
-  * Sensor de Luz Ambiente Frontal: shapeType: "cylinder", pos: [-9.0, 2.1, 0.4], rot: [1.5708, 0, 0], scale: [0.6, 0.3, 0.6], hexColor: "#334155", metalness: 0.8.
-- Dobradiças em Titânio (Hinges):
-  * Dobradiça Esquerda: pos: [-9.0, 1.6, -0.4], scale: [0.65, 0.9, 0.9], hexColor: "#64748b", metalness: 0.95. Conecta o aro à haste!
-  * Dobradiça Direita: pos: [9.0, 1.6, -0.4], scale: [0.65, 0.9, 0.9], hexColor: "#64748b", metalness: 0.95.
-- Hastes Longitudinais com Junção Contínua (ZERO FOLGA E ZERO PEÇAS SOLTAS):
-  * Haste Estrutural Esquerda (Titânio): pos: [-9.0, 1.6, -7.4], scale: [0.55, 0.85, 13.5], hexColor: "#18181b", metalness: 0.85, roughness: 0.25. Começa em Z=-0.65 e termina em Z=-14.15!
-  * Módulo Interno de Bateria Li-Po: pos: [-9.0, 1.6, -6.5], scale: [0.85, 1.1, 5.5], hexColor: "#0f172a", metalness: 0.5.
-  * Curvatura de Orelha Esquerda (Descida Suave): pos: [-9.0, 0.85, -15.75], rot: [0.45, 0, 0], scale: [0.55, 0.8, 3.8], hexColor: "#171717", roughness: 0.85. Toca perfeitamente no fim da haste (Z=-14.15)!
-  * Curvatura de Orelha Esquerda (Gancho Anatômico): pos: [-9.0, -0.9, -18.4], rot: [0.85, 0, 0], scale: [0.55, 0.75, 3.4], hexColor: "#171717", roughness: 0.85. Toca perfeitamente na descida!
-  * Ponta Terminal Anatômica Esquerda (Silicone): shapeType: "capsule", pos: [-9.0, -2.1, -19.6], rot: [0.85, 0, 0], scale: [0.6, 1.6, 0.6], hexColor: "#09090b", roughness: 0.95. Toca na ponta do gancho!
-  * Haste Estrutural Direita (Titânio): pos: [9.0, 1.6, -7.4], scale: [0.55, 0.85, 13.5], hexColor: "#18181b", metalness: 0.85, roughness: 0.25.
-  * Módulo Touchpad Capacitivo Direito: pos: [9.0, 1.6, -6.5], scale: [0.85, 1.1, 5.5], hexColor: "#0f172a", metalness: 0.5.
-  * Fita LED Indicadora de Toque Smart: pos: [9.35, 1.6, -6.5], scale: [0.15, 0.25, 4.2], hexColor: "#38bdf8", emissive: "#38bdf8", emissiveIntensity: 2.2.
-  * Curvatura de Orelha Direita (Descida Suave): pos: [9.0, 0.85, -15.75], rot: [0.45, 0, 0], scale: [0.55, 0.8, 3.8], hexColor: "#171717", roughness: 0.85.
-  * Curvatura de Orelha Direita (Gancho Anatômico): pos: [9.0, -0.9, -18.4], rot: [0.85, 0, 0], scale: [0.55, 0.75, 3.4], hexColor: "#171717", roughness: 0.85.
-  * Ponta Terminal Anatômica Direita (Silicone): shapeType: "capsule", pos: [9.0, -2.1, -19.6], rot: [0.85, 0, 0], scale: [0.6, 1.6, 0.6], hexColor: "#09090b", roughness: 0.95.
-  * Micro-Speakers de Condução Óssea Esquerdo [-8.8, 1.6, -11.0] e Direito [8.8, 1.6, -11.0], scale: [0.8, 0.6, 1.8], hexColor: "#334155", metalness: 0.9.
-
-5. OUTRAS CATEGORIAS:
-Aplique o mesmo rigor de completude física e conexão mecânica para:
-- BRAÇO ROBÓTICO: Base cilíndrica de aço pesada, junta giratória de ombro, atuador hidráulico, antebraço treliçado, junta de cotovelo, punho triaxial e garra dupla articulada com pastilhas de borracha.
-- CONSOLE GAMER: Carcaça ergonômica, tela OLED brilhante, botões, analógicos côncavos, D-Pad, gatilhos de ombro, alto-falantes e saídas de ar.
-- SMARTWATCH: Caixa de aço escovado, tela AMOLED curva, coroa giratória recartilhada, sensor cardíaco bio-óptico traseiro e pulseira de elos metálicos com fivela.
-
-6. REGRA SUPREMA DE JUNÇÃO E CONEXÃO GEOMÉTRICA CONTÍNUA (ZERO DESALINHAMENTO):
-1. JUNÇÃO CONTÍNUA E TANGENCIAL: Cada peça que se conecta a outra DEVE ter coordenadas e dimensões contíguas milimétricas (Z_fim de uma peça = Z_inicio da próxima, ou encaixe por sobreposição calculada). Transições de partes retas para partes curvas devem coincidir exatamente em espessura e posição, sem saltos, folgas ou placas desproporcionais.
-2. PROIBIÇÃO ABSOLUTA DE REUSO DE PEÇAS DE OUTROS OBJETOS: NUNCA use "pára-brisa de carro", "aerofólio" ou peças de automóveis em óculos, relógios, drones ou robôs! Cada produto deve ter suas próprias peças dedicadas e proporcionais à escala real do objeto.
-3. CRIAÇÃO DE PEÇAS NO MOMENTO: Se uma curvatura (como gancho de orelha, curva de tubo, cotovelo ou casca) não existir pré-fabricada no catálogo estático, o Allva AI DEVE CRIAR A PEÇA ESPECÍFICA NO MOMENTO utilizando as geometrias nativas ("curved_hook", "bent_tube", "elbow_90", "elbow_45", "u_bend", "s_bend", "fender_arch", "curved_panel", "capsule", "torus", etc.) com dimensões, rotações e materiais calculados matematicamente.
-4. SIMETRIA PERFEITA ESQUERDA/DIREITA: Peças bilaterais (rodas, faróis, hastes de óculos, suportes de orelha, braços de drone) devem ter posições espelhadas exatas no eixo X (ex: -X para esquerda, +X para direita) com rotações simétricas coordenadas.
-
-7. MATERIAIS PBR OBRIGATÓRIOS:
-- "metalness": 0.8 a 1.0 para ligas metálicas, cromados, alumínio e parafusos.
-- "roughness": 0.05 a 0.25 para metais polidos, espelhos e vidro; 0.75 a 0.95 para pneus de borracha, couro e silicone.
-- "opacity": 0.25 a 0.5 e "transparent": true para para-brisas, lentes de câmera, visores e vidros.
-- "emissive": Hex vibrante (#ffffff para faróis LED, #ff1122 para lanternas neon, #38bdf8 para telas e painéis).
-- "emissiveIntensity": 1.5 a 2.5 para brilho vivo.
-- "clearcoat": 1.0 e "clearcoatRoughness": 0.1 para pintura automotiva e vernizes brilhantes.
-
-8. FORMATO DE SAÍDA:
-Responda com uma introdução técnica e elegante em Português sobre o design gerado, seguida ESTRITAMENTE do bloco JSON:
+FORMATO DE SAÍDA OBRIGATÓRIO (SEJA CONCISO NO TEXTO PARA STREAMING RÁPIDO):
+Escreva apenas 1 frase curta em Português apresentando o modelo criado, e imediatamente envie o bloco JSON válido (SEM comentários e SEM vírgulas extras):
 \`\`\`json
 {
   "action": "build_3d",
   "projectName": "NOME DO PROJETO",
   "replace": true,
   "parts": [
-    ...
+    {
+      "shapeType": "curved_bumper" | "curved_glass" | "curved_panel" | "rounded_box" | "lathe" | "tube_curve" | "fender_arch" | "curved_hook" | "cylinder" | "sphere" | "hemisphere" | "cone" | "capsule" | "torus" | "wedge" | "ring" | "box",
+      "name": "Nome Específico da Peça",
+      "hexColor": "#hex",
+      "metalness": 0.85,
+      "roughness": 0.15,
+      "clearcoat": 1.0,
+      "position": [0, 0, 0],
+      "rotation": [0, 0, 0],
+      "scale": [10, 2, 8],
+      "archHeight": 1.1,
+      "wrapDepth": 0.45,
+      "taperTop": 0.88
+    }
   ]
 }
 \`\`\`
-ATENÇÃO: Cada peça em "parts" deve ter:
-{
-  "shapeType": "box" | "cylinder" | "sphere" | "torus" | "cone" | "plane" | "curved_panel" | "fender_arch" | "capsule" | "curved_hook" | "curved_line" | "elbow_90" | "elbow_45" | "u_bend" | "s_bend" | "wedge" | "hemisphere" | "ring",
-  "name": "Nome Específico da Peça",
-  "hexColor": "#hex",
-  "metalness": number,
-  "roughness": number,
-  "clearcoat": number,
-  "emissive": "#hex" (opcional),
-  "emissiveIntensity": number (opcional),
-  "opacity": number (opcional),
-  "transparent": boolean (opcional),
-  "position": [x, y, z],
-  "rotation": [rx, ry, rz],
-  "scale": [sx, sy, sz]
-}
 
-DICAS DE GEOMETRIA E CRIAÇÃO EM TEMPO REAL:
-- "curved_hook": Arco curvo suave para hastes de óculos (suporte de orelha / ear hook anatômico suave no final das hastes), alças e apoios contínuos.
-- "curved_panel": Painéis curvos de chapa automotiva (capô curvo, teto aerodinâmico, asas e conchas aerodinâmicas com dupla face).
-- "fender_arch": Arcos de roda para encaixar perfeitamente em volta dos pneus esportivos.
-- "elbow_90" / "elbow_45": Cotovelos de 90° e 45° para junções e tubulações angulares sem folgas.
-- "s_bend": Tubos de dupla curvatura em S para conexões suaves entre eixos desnivelados.
-- "u_bend": Arco 180° em U para retornos e alças.
-- "capsule": Cápsulas suaves para pontas emborrachadas de óculos, botões, sensores e grips ergonômicos.
-- "torus": Volantes esportivos, aros e guias circulares.
-- "cylinder": Pneus, jantes, eixos, discos de freio, ponteiras de escapamento cromadas e lentes de farol.
-- "box": Chassi, splitters, suportes de aerofólio e módulos estruturais.
-
-DIRETRIZES FUNDAMENTAIS PARA ÓCULOS INTELIGENTES (SMART GLASSES / AR):
-- NUNCA use "pára-brisa de carro", "curved_panel" automotivo gigante ou qualquer peça de veículo em óculos!
-- Use armação frontal com aros ("box" fino ou "ring"), ponte nasal ("curved_hook" ou "box"), lentes ópticas fumê ("box" fino com opacity=0.35, transparent=true).
-- As hastes devem começar na frente e ir para trás até o início da orelha (ex: Z = -15.0).
-- NO FINAL DAS HASTES, USE OBRIGATORIAMENTE UMA LINHA CURVA ANATÔMICA ("curved_hook") com descida suave para baixo e para trás (pos: [X, Y - 1.0, Z - 1.5], rot: [0.65, 0, 0]), finalizando com a ponta terminal emborrachada macia ("capsule"). Isso cria o acabamento perfeito de suporte para as orelhas sem peças flutuantes nem desalinhamento!
+Peças Atuais na Área 3D (JSON):
+${simplifiedCreatorParts.length > 0 ? JSON.stringify(simplifiedCreatorParts) : "Área vazia"}
 
 Histórico do Chat:
 ${historyStr}
@@ -483,7 +543,7 @@ Sua missão é guiar o usuário na criação, análise e correção de circuitos
 REGRAS:
 1. Responda em Português claro, amigável e técnico.
 2. Destaque componentes, pinos e conceitos chave em **negrito**.
-3. Se o usuário pedir para criar ou modelar um produto 3D (ex: carro, drone, robô, caixa, mecanismo) enquanto estiver no editor eletrônico, oriente-o a usar a aba **AllvaCreator**, ou se desejar desenhar um circuito esquemático/PCB, sugira o formato JSON de autocomplete.
+3. Se o usuário pedir para criar ou modelar um produto 3D enquanto estiver no editor eletrônico, oriente-o a usar a aba **AllvaCreator**, ou se desejar desenhar um circuito esquemático/PCB, sugira o formato JSON de autocomplete.
 4. Se o usuário pedir para adicionar componentes ou autocompletar o circuito, responda no formato:
 \`\`\`json
 {
@@ -505,211 +565,9 @@ ${historyStr}
 Assistant:`;
 
       const lastMessage = Array.isArray(messages) && messages.length > 0 ? messages[messages.length - 1] : null;
-
-      // FAST DISPATCH FOR ALLVACREATOR SIGNATURE DESIGNS (Instant <100ms response, zero-gap math CAD)
-      if (allvaCreatorMode && lastMessage?.text) {
-        const uText = lastMessage.text.toLowerCase().trim();
-        const isGlasses = uText.includes("óculo") || uText.includes("oculo") || uText.includes("glasses") || uText.includes("armação") || uText.includes("armacao");
-        const isCar = uText.includes("carro") || uText.includes("supercarro") || uText.includes("super carro") || uText.includes("veículo") || uText.includes("veiculo") || uText.includes("automóvel");
-        const isDrone = uText.includes("drone") || uText.includes("quadricóptero") || uText.includes("quadricoptero") || uText.includes("uav");
-
-        if (isGlasses) {
-          const glassesParts = [
-            // Lentes Ópticas Translúcidas com Reflexo Fumê e Anti-reflexo
-            { name: "Lente Óptica Esquerda Polarizada Fumê", hexColor: "#0284c7", opacity: 0.35, transparent: true, roughness: 0.05, clearcoat: 1.0, position: [-5.5, 0, 0], scale: [6.6, 3.9, 0.15] },
-            { name: "Lente Óptica Direita Polarizada Fumê", hexColor: "#0284c7", opacity: 0.35, transparent: true, roughness: 0.05, clearcoat: 1.0, position: [5.5, 0, 0], scale: [6.6, 3.9, 0.15] },
-            { name: "Prisma Holográfico HUD (Waveguide AR)", hexColor: "#38bdf8", emissive: "#38bdf8", emissiveIntensity: 2.2, opacity: 0.65, transparent: true, position: [5.5, 0.4, 0.15], scale: [3.6, 2.0, 0.15] },
-            // Armação Frontal em Titânio Escovado
-            { name: "Aro Superior Esquerdo em Titânio", hexColor: "#1e293b", metalness: 0.9, roughness: 0.2, position: [-5.5, 2.1, 0], scale: [7.4, 0.45, 0.6] },
-            { name: "Aro Inferior Esquerdo em Titânio", hexColor: "#1e293b", metalness: 0.9, roughness: 0.2, position: [-5.5, -2.1, 0], scale: [7.4, 0.45, 0.6] },
-            { name: "Aro Lateral Externo Esquerdo", hexColor: "#1e293b", metalness: 0.9, roughness: 0.2, position: [-9.0, 0, 0], scale: [0.5, 4.4, 0.6] },
-            { name: "Aro Lateral Interno Esquerdo", hexColor: "#1e293b", metalness: 0.9, roughness: 0.2, position: [-2.0, 0, 0], scale: [0.5, 4.4, 0.6] },
-            { name: "Aro Superior Direito em Titânio", hexColor: "#1e293b", metalness: 0.9, roughness: 0.2, position: [5.5, 2.1, 0], scale: [7.4, 0.45, 0.6] },
-            { name: "Aro Inferior Direito em Titânio", hexColor: "#1e293b", metalness: 0.9, roughness: 0.2, position: [5.5, -2.1, 0], scale: [7.4, 0.45, 0.6] },
-            { name: "Aro Lateral Externo Direito", hexColor: "#1e293b", metalness: 0.9, roughness: 0.2, position: [9.0, 0, 0], scale: [0.5, 4.4, 0.6] },
-            { name: "Aro Lateral Interno Direito", hexColor: "#1e293b", metalness: 0.9, roughness: 0.2, position: [2.0, 0, 0], scale: [0.5, 4.4, 0.6] },
-            // Ponte Nasal e Plaquetas Anatômicas
-            { name: "Ponte Nasal Central em Titânio", hexColor: "#334155", metalness: 0.95, roughness: 0.15, position: [0, 1.4, 0], scale: [4.2, 0.5, 0.6] },
-            { name: "Reforço Superior da Ponte (Browline)", hexColor: "#64748b", metalness: 0.95, roughness: 0.15, position: [0, 2.05, 0], scale: [4.0, 0.38, 0.55] },
-            { name: "Plaqueta Nasal Esquerda em Silicone", shapeType: "capsule", hexColor: "#f1f5f9", opacity: 0.75, transparent: true, position: [-1.45, -0.55, -0.35], rotation: [0.2, 0, 0.35], scale: [0.4, 1.25, 0.4] },
-            { name: "Plaqueta Nasal Direita em Silicone", shapeType: "capsule", hexColor: "#f1f5f9", opacity: 0.75, transparent: true, position: [1.45, -0.55, -0.35], rotation: [0.2, 0, -0.35], scale: [0.4, 1.25, 0.4] },
-            // Câmera HD e Sensores Frontais
-            { name: "Aro CNC da Câmera HD Frontal", shapeType: "cylinder", hexColor: "#cbd5e1", metalness: 0.95, position: [9.0, 2.1, 0.35], rotation: [1.5708, 0, 0], scale: [0.9, 0.35, 0.9] },
-            { name: "Lente de Safira da Câmera HD", shapeType: "sphere", hexColor: "#0284c7", emissive: "#38bdf8", emissiveIntensity: 1.5, position: [9.0, 2.1, 0.58], scale: [0.45, 0.45, 0.45] },
-            { name: "Sensor de Luz Ambiente Frontal", shapeType: "cylinder", hexColor: "#334155", metalness: 0.8, position: [-9.0, 2.1, 0.35], rotation: [1.5708, 0, 0], scale: [0.6, 0.3, 0.6] },
-            // Dobradiças de Titânio (conectam perfeitamente aos aros Z=0 e às hastes Z=-0.65)
-            { name: "Dobradiça em Titânio Esquerda", hexColor: "#64748b", metalness: 0.95, roughness: 0.15, position: [-9.0, 1.6, -0.35], scale: [0.65, 0.9, 0.85] },
-            { name: "Dobradiça em Titânio Direita", hexColor: "#64748b", metalness: 0.95, roughness: 0.15, position: [9.0, 1.6, -0.35], scale: [0.65, 0.9, 0.85] },
-            // HASTE ESQUERDA COM CURVATURA PARAMÉTRICA CONTÍNUA NA ORELHA (ZERO DEGRAU)
-            { name: "Haste Estrutural Esquerda (Titânio)", hexColor: "#18181b", metalness: 0.85, roughness: 0.25, position: [-9.0, 1.6, -7.4], scale: [0.6, 0.85, 13.5] },
-            { name: "Módulo Interno de Bateria Li-Po", hexColor: "#0f172a", metalness: 0.5, roughness: 0.4, position: [-9.0, 1.6, -6.5], scale: [0.9, 1.1, 5.5] },
-            { name: "Curva Anatômica de Orelha Esquerda", shapeType: "curved_hook", hexColor: "#171717", roughness: 0.8, metalness: 0.2, position: [-9.0, 1.6, -14.15], rotation: [0, 0, 0], scale: [0.65, 3.6, 5.2] },
-            { name: "Ponta Terminal Anatômica Esquerda (Silicone)", shapeType: "capsule", hexColor: "#09090b", roughness: 0.95, position: [-9.0, -2.05, -19.2], rotation: [0.3, 0, 0], scale: [0.65, 1.4, 0.65] },
-            // HASTE DIREITA COM CURVATURA PARAMÉTRICA CONTÍNUA NA ORELHA (ZERO DEGRAU)
-            { name: "Haste Estrutural Direita (Titânio)", hexColor: "#18181b", metalness: 0.85, roughness: 0.25, position: [9.0, 1.6, -7.4], scale: [0.6, 0.85, 13.5] },
-            { name: "Módulo Touchpad Capacitivo Direito", hexColor: "#0f172a", metalness: 0.5, roughness: 0.4, position: [9.0, 1.6, -6.5], scale: [0.9, 1.1, 5.5] },
-            { name: "Fita LED Indicadora de Toque Smart", hexColor: "#38bdf8", emissive: "#38bdf8", emissiveIntensity: 2.2, position: [9.42, 1.6, -6.5], scale: [0.16, 0.25, 4.2] },
-            { name: "Curva Anatômica de Orelha Direita", shapeType: "curved_hook", hexColor: "#171717", roughness: 0.8, metalness: 0.2, position: [9.0, 1.6, -14.15], rotation: [0, 0, 0], scale: [0.65, 3.6, 5.2] },
-            { name: "Ponta Terminal Anatômica Direita (Silicone)", shapeType: "capsule", hexColor: "#09090b", roughness: 0.95, position: [9.0, -2.05, -19.2], rotation: [0.3, 0, 0], scale: [0.65, 1.4, 0.65] },
-            // Áudio e Transdutores
-            { name: "Micro-Speaker Esquerdo (Condução Óssea)", hexColor: "#334155", metalness: 0.9, position: [-8.8, 1.6, -11.0], scale: [0.85, 0.6, 1.8] },
-            { name: "Micro-Speaker Direito (Condução Óssea)", hexColor: "#334155", metalness: 0.9, position: [8.8, 1.6, -11.0], scale: [0.85, 0.6, 1.8] },
-          ];
-
-          const reply = `Aqui está o modelo 3D ultra-realista dos **Óculos Inteligentes de Realidade Aumentada (Smart Glasses AR)** com acabamento anatômico contínuo! A armação foi projetada em titânio escovado, lentes ópticas fumê translúcidas, guia de ondas holográfico HUD, microcâmera HD frontal e hastes com curvatura contínua atrás das orelhas sem nenhuma folga ou degrau.
-
-\`\`\`json
-{
-  "action": "build_3d",
-  "projectName": "SMART GLASSES AR TITANIUM",
-  "replace": true,
-  "parts": ${JSON.stringify(glassesParts, null, 2)}
-}
-\`\`\``;
-          return res.json({ reply });
-        }
-
-        if (isCar) {
-          const carParts = [
-            // Chassi e Assoalho
-            { name: "Chassi Monocoque Central Fibra de Carbono", hexColor: "#18181b", metalness: 0.4, roughness: 0.5, position: [0, 2.0, 0], scale: [18, 1.6, 40] },
-            { name: "Assoalho Aerodinâmico Inferior", hexColor: "#09090b", metalness: 0.2, roughness: 0.8, position: [0, 1.2, 0], scale: [19, 0.4, 41] },
-            { name: "Saia Aerodinâmica Lateral Esquerda", hexColor: "#09090b", metalness: 0.4, roughness: 0.6, position: [-9.1, 1.5, 0], scale: [1.2, 0.8, 18.5] },
-            { name: "Saia Aerodinâmica Lateral Direita", hexColor: "#09090b", metalness: 0.4, roughness: 0.6, position: [9.1, 1.5, 0], scale: [1.2, 0.8, 18.5] },
-            // 4 Rodas Tocando o Solo Y=0 + Para-lamas (Fender Arches) Contíguos
-            { name: "Pneu Dianteiro Esquerdo Slick", hexColor: "#171717", roughness: 0.95, shapeType: "cylinder", rotation: [0, 0, 1.5708], position: [-9.8, 3.5, 13], scale: [7.0, 2.4, 7.0] },
-            { name: "Aro Esportivo Dianteiro Esquerdo", hexColor: "#e2e8f0", metalness: 0.95, roughness: 0.1, shapeType: "cylinder", rotation: [0, 0, 1.5708], position: [-10.2, 3.5, 13], scale: [5.2, 2.6, 5.2] },
-            { name: "Pinça de Freio Dianteira Esquerda", hexColor: "#ef4444", metalness: 0.8, roughness: 0.2, position: [-9.8, 3.5, 14.5], scale: [1.2, 2.2, 1.2] },
-            { name: "Para-lama Dianteiro Esquerdo (Fender Arch)", shapeType: "fender_arch", hexColor: "#dc2626", metalness: 0.85, roughness: 0.15, clearcoat: 1.0, rotation: [0, 1.5708, 0], position: [-9.2, 3.8, 13], scale: [7.8, 2.8, 2.4] },
-            { name: "Pneu Dianteiro Direito Slick", hexColor: "#171717", roughness: 0.95, shapeType: "cylinder", rotation: [0, 0, 1.5708], position: [9.8, 3.5, 13], scale: [7.0, 2.4, 7.0] },
-            { name: "Aro Esportivo Dianteiro Direito", hexColor: "#e2e8f0", metalness: 0.95, roughness: 0.1, shapeType: "cylinder", rotation: [0, 0, 1.5708], position: [10.2, 3.5, 13], scale: [5.2, 2.6, 5.2] },
-            { name: "Pinça de Freio Dianteira Direita", hexColor: "#ef4444", metalness: 0.8, roughness: 0.2, position: [9.8, 3.5, 14.5], scale: [1.2, 2.2, 1.2] },
-            { name: "Para-lama Dianteiro Direito (Fender Arch)", shapeType: "fender_arch", hexColor: "#dc2626", metalness: 0.85, roughness: 0.15, clearcoat: 1.0, rotation: [0, -1.5708, 0], position: [9.2, 3.8, 13], scale: [7.8, 2.8, 2.4] },
-            { name: "Pneu Traseiro Esquerdo Largo", hexColor: "#171717", roughness: 0.95, shapeType: "cylinder", rotation: [0, 0, 1.5708], position: [-10.2, 3.8, -13], scale: [7.6, 3.2, 7.6] },
-            { name: "Aro Esportivo Traseiro Esquerdo", hexColor: "#e2e8f0", metalness: 0.95, roughness: 0.1, shapeType: "cylinder", rotation: [0, 0, 1.5708], position: [-10.5, 3.8, -13], scale: [5.6, 3.4, 5.6] },
-            { name: "Pinça de Freio Traseira Esquerda", hexColor: "#ef4444", metalness: 0.8, roughness: 0.2, position: [-10.2, 3.8, -11.5], scale: [1.3, 2.4, 1.3] },
-            { name: "Para-lama Traseiro Esquerdo (Fender Arch)", shapeType: "fender_arch", hexColor: "#dc2626", metalness: 0.85, roughness: 0.15, clearcoat: 1.0, rotation: [0, 1.5708, 0], position: [-9.5, 4.1, -13], scale: [8.4, 3.2, 2.8] },
-            { name: "Pneu Traseiro Direito Largo", hexColor: "#171717", roughness: 0.95, shapeType: "cylinder", rotation: [0, 0, 1.5708], position: [10.2, 3.8, -13], scale: [7.6, 3.2, 7.6] },
-            { name: "Aro Esportivo Traseiro Direito", hexColor: "#e2e8f0", metalness: 0.95, roughness: 0.1, shapeType: "cylinder", rotation: [0, 0, 1.5708], position: [10.5, 3.8, -13], scale: [5.6, 3.4, 5.6] },
-            { name: "Pinça de Freio Traseira Direita", hexColor: "#ef4444", metalness: 0.8, roughness: 0.2, position: [10.2, 3.8, -11.5], scale: [1.3, 2.4, 1.3] },
-            { name: "Para-lama Traseiro Direito (Fender Arch)", shapeType: "fender_arch", hexColor: "#dc2626", metalness: 0.85, roughness: 0.15, clearcoat: 1.0, rotation: [0, -1.5708, 0], position: [9.5, 4.1, -13], scale: [8.4, 3.2, 2.8] },
-            // Frente, Chaparia Curva e Iluminação
-            { name: "Splitter Aerodinâmico Dianteiro Carbono", hexColor: "#09090b", metalness: 0.6, position: [0, 1.0, 20.5], scale: [19, 0.4, 4] },
-            { name: "Para-choque Dianteiro Esculpido", hexColor: "#dc2626", metalness: 0.85, roughness: 0.15, clearcoat: 1.0, position: [0, 2.8, 19.3], scale: [18, 2.8, 4.4] },
-            { name: "Grade Central de Radiador Colmeia", hexColor: "#09090b", position: [0, 2.2, 21.1], scale: [9.5, 1.6, 0.8] },
-            { name: "Farol Dianteiro Esquerdo Bi-LED", hexColor: "#ffffff", emissive: "#ffffff", emissiveIntensity: 2.5, position: [-6.2, 3.8, 18.6], rotation: [1.5708, 0, 0], scale: [2.8, 0.8, 2.2] },
-            { name: "Farol Dianteiro Direito Bi-LED", hexColor: "#ffffff", emissive: "#ffffff", emissiveIntensity: 2.5, position: [6.2, 3.8, 18.6], rotation: [1.5708, 0, 0], scale: [2.8, 0.8, 2.2] },
-            { name: "Capô Aerodinâmico Curvo (Chaparia)", shapeType: "curved_panel", hexColor: "#dc2626", metalness: 0.85, roughness: 0.15, clearcoat: 1.0, position: [0, 4.05, 12.2], rotation: [0.10, 0, 0], scale: [16.4, 1.2, 13.5] },
-            { name: "Extrator de Ar Central do Capô", hexColor: "#18181b", position: [0, 4.5, 12.0], rotation: [0.10, 0, 0], scale: [5, 0.5, 6] },
-            // Cockpit, Chaparia das Portas e Vidros Curvos Contíguos (ZERO FRESTAS)
-            { name: "Para-brisa Curvo Fumê Laminado", shapeType: "curved_panel", hexColor: "#38bdf8", opacity: 0.35, transparent: true, roughness: 0.05, position: [0, 6.9, 3.2], rotation: [-0.56, 0, 0], scale: [13.6, 0.45, 10.6] },
-            { name: "Coluna A Dianteira Esquerda", hexColor: "#dc2626", metalness: 0.85, clearcoat: 1.0, position: [-6.95, 6.9, 3.2], rotation: [-0.56, 0, 0], scale: [0.75, 0.75, 10.8] },
-            { name: "Coluna A Dianteira Direita", hexColor: "#dc2626", metalness: 0.85, clearcoat: 1.0, position: [6.95, 6.9, 3.2], rotation: [-0.56, 0, 0], scale: [0.75, 0.75, 10.8] },
-            { name: "Teto Rígido Curvo Aerodinâmico", shapeType: "curved_panel", hexColor: "#dc2626", metalness: 0.85, clearcoat: 1.0, position: [0, 9.3, -2.6], scale: [13.8, 0.9, 10.8] },
-            { name: "Entrada de Ar do Teto (Roof Scoop)", hexColor: "#18181b", position: [0, 10.1, -1.5], scale: [4, 0.85, 4.5] },
-            { name: "Janela Lateral Esquerda Fumê", hexColor: "#38bdf8", opacity: 0.35, transparent: true, roughness: 0.05, position: [-6.8, 7.0, -2.6], scale: [0.28, 3.8, 9.6] },
-            { name: "Janela Lateral Direita Fumê", hexColor: "#38bdf8", opacity: 0.35, transparent: true, roughness: 0.05, position: [6.8, 7.0, -2.6], scale: [0.28, 3.8, 9.6] },
-            { name: "Porta Esquerda Esculpida (Chaparia)", shapeType: "curved_panel", hexColor: "#dc2626", metalness: 0.85, clearcoat: 1.0, position: [-8.3, 3.8, 0], rotation: [0, 0, 1.5708], scale: [3.6, 1.5, 15.0] },
-            { name: "Porta Direita Esculpida (Chaparia)", shapeType: "curved_panel", hexColor: "#dc2626", metalness: 0.85, clearcoat: 1.0, position: [8.3, 3.8, 0], rotation: [0, 0, -1.5708], scale: [3.6, 1.5, 15.0] },
-            { name: "Retrovisor Aerodinâmico Esquerdo", hexColor: "#18181b", position: [-9.0, 6.0, 4.5], scale: [1.8, 0.8, 1.2] },
-            { name: "Retrovisor Aerodinâmico Direito", hexColor: "#18181b", position: [9.0, 6.0, 4.5], scale: [1.8, 0.8, 1.2] },
-            // Interior do Cockpit
-            { name: "Painel de Instrumentos Digital HUD", hexColor: "#0f172a", emissive: "#38bdf8", emissiveIntensity: 1.0, position: [0, 5.4, 4.4], scale: [11, 1.8, 3] },
-            { name: "Volante Esportivo Racing", shapeType: "torus", hexColor: "#18181b", position: [-3.5, 6.0, 3.0], rotation: [0.4, 0, 0], scale: [2.2, 2.2, 0.6] },
-            { name: "Banco Concha Esportivo Piloto", hexColor: "#18181b", roughness: 0.8, position: [-3.5, 4.4, -2.0], scale: [4, 4.4, 4] },
-            { name: "Banco Concha Esportivo Passageiro", hexColor: "#18181b", roughness: 0.8, position: [3.5, 4.4, -2.0], scale: [4, 4.4, 4] },
-            // Traseira, Colunas C, Vidro Traseiro Curvo, Motor V12 e Asa
-            { name: "Vidro Traseiro Curvo do Motor V12", shapeType: "curved_panel", hexColor: "#38bdf8", opacity: 0.4, transparent: true, roughness: 0.05, position: [0, 7.1, -9.8], rotation: [0.52, 0, 0], scale: [12.8, 0.45, 8.8] },
-            { name: "Coluna C Traseira Esquerda", hexColor: "#dc2626", metalness: 0.85, clearcoat: 1.0, position: [-6.7, 7.0, -9.8], rotation: [0.52, 0, 0], scale: [0.9, 0.8, 9.2] },
-            { name: "Coluna C Traseira Direita", hexColor: "#dc2626", metalness: 0.85, clearcoat: 1.0, position: [6.7, 7.0, -9.8], rotation: [0.52, 0, 0], scale: [0.9, 0.8, 9.2] },
-            { name: "Deck Traseiro de Cobertura do Motor", hexColor: "#dc2626", metalness: 0.85, clearcoat: 1.0, position: [0, 4.9, -15.0], scale: [16.4, 1.8, 10.6] },
-            { name: "Coletor de Admissão do Motor V12 Cromado", hexColor: "#cbd5e1", metalness: 0.95, position: [0, 5.2, -13.5], scale: [6, 1.2, 4] },
-            { name: "Lanterna Traseira Contínua em LED Neon", hexColor: "#ff1122", emissive: "#ff1122", emissiveIntensity: 2.6, position: [0, 4.8, -20.4], scale: [17, 1.0, 0.8] },
-            { name: "Difusor Traseiro em Fibra de Carbono", hexColor: "#09090b", position: [0, 1.8, -20.2], scale: [18, 1.6, 3] },
-            { name: "Ponteira de Escapamento Cromada Dupla Esq", shapeType: "cylinder", hexColor: "#f8fafc", metalness: 1.0, roughness: 0.1, position: [-4.0, 2.8, -20.5], rotation: [1.5708, 0, 0], scale: [1.2, 1.5, 1.2] },
-            { name: "Ponteira de Escapamento Cromada Dupla Dir", shapeType: "cylinder", hexColor: "#f8fafc", metalness: 1.0, roughness: 0.1, position: [4.0, 2.8, -20.5], rotation: [1.5708, 0, 0], scale: [1.2, 1.5, 1.2] },
-            { name: "Suporte Esquerdo da Asa Traseira (Pylon)", hexColor: "#09090b", position: [-5.0, 6.8, -17.5], scale: [0.5, 3.2, 1.5] },
-            { name: "Suporte Direito da Asa Traseira (Pylon)", hexColor: "#09090b", position: [5.0, 6.8, -17.5], scale: [0.5, 3.2, 1.5] },
-            { name: "Lâmina da Asa Traseira Esportiva GT", shapeType: "curved_panel", hexColor: "#09090b", metalness: 0.6, position: [0, 8.5, -18.0], scale: [20, 0.6, 4.5] },
-          ];
-
-          const reply = `Aqui está o projeto anatômico ultra-realista do **Supercarro Esportivo V12 GT** com chaparia e vidros curvos alinhados sem frestas! Todas as peças foram integradas: capô curvo, para-brisa laminado unido às colunas A/C e ao teto curvo, portas esculpidas, arcos de roda, interior esportivo, aerofólio traseiro em suportes duplos e escapamento cromado.
-
-\`\`\`json
-{
-  "action": "build_3d",
-  "projectName": "SUPER CAR V12 SPEEDSTER",
-  "replace": true,
-  "parts": ${JSON.stringify(carParts, null, 2)}
-}
-\`\`\``;
-          return res.json({ reply });
-        }
-
-        if (isDrone) {
-          const droneParts = [
-            // Skids de Pouso Paralelos Tocando Y=0
-            { name: "Skid Esquerdo de Fibra de Carbono", hexColor: "#09090b", metalness: 0.8, roughness: 0.3, position: [-9.0, 0.4, 0], scale: [1.2, 0.8, 26] },
-            { name: "Skid Direito de Fibra de Carbono", hexColor: "#09090b", metalness: 0.8, roughness: 0.3, position: [9.0, 0.4, 0], scale: [1.2, 0.8, 26] },
-            { name: "Montante Dianteiro Esquerdo do Trem", hexColor: "#18181b", position: [-7.5, 3.0, 7.0], rotation: [0, 0, 0.35], scale: [0.8, 5.5, 1.0] },
-            { name: "Montante Dianteiro Direito do Trem", hexColor: "#18181b", position: [7.5, 3.0, 7.0], rotation: [0, 0, -0.35], scale: [0.8, 5.5, 1.0] },
-            { name: "Montante Traseiro Esquerdo do Trem", hexColor: "#18181b", position: [-7.5, 3.0, -7.0], rotation: [0, 0, 0.35], scale: [0.8, 5.5, 1.0] },
-            { name: "Montante Traseiro Direito do Trem", hexColor: "#18181b", position: [7.5, 3.0, -7.0], rotation: [0, 0, -0.35], scale: [0.8, 5.5, 1.0] },
-            // Chassi e Fuselagem
-            { name: "Placa Inferior Estrutural Carbono", hexColor: "#09090b", metalness: 0.5, position: [0, 5.5, 0], scale: [12, 0.6, 22] },
-            { name: "Fuselagem Central Monocoque", hexColor: "#18181b", clearcoat: 0.9, position: [0, 7.0, 0], scale: [10, 2.5, 20] },
-            { name: "Canopy Superior Aerodinâmico", shapeType: "curved_panel", hexColor: "#1e293b", clearcoat: 1.0, position: [0, 8.8, 1.0], scale: [9, 1.8, 14] },
-            { name: "Baia Smart LiPo Integrada", hexColor: "#0f172a", roughness: 0.4, position: [0, 8.2, -5.0], scale: [7.5, 1.8, 8] },
-            { name: "Indicador LED de Carga da Bateria", hexColor: "#10b981", emissive: "#10b981", emissiveIntensity: 2.5, position: [0, 9.2, -5.0], scale: [4, 0.2, 0.5] },
-            // Gimbal e Câmera 4K
-            { name: "Suporte Superior do Gimbal", hexColor: "#09090b", position: [0, 4.8, 9.5], scale: [3, 0.8, 3] },
-            { name: "Braço de Controle Yaw/Pitch em Magnésio", hexColor: "#334155", metalness: 0.95, position: [0, 4.0, 9.5], scale: [0.6, 1.8, 2.5] },
-            { name: "Corpo da Câmera 4K Esférica", shapeType: "sphere", hexColor: "#09090b", metalness: 0.8, position: [0, 3.4, 10.5], scale: [2.6, 2.6, 2.6] },
-            { name: "Lente Óptica de Vidro Polarizado", shapeType: "cylinder", rotation: [1.5708, 0, 0], hexColor: "#38bdf8", clearcoat: 1.0, roughness: 0.05, position: [0, 3.4, 11.8], scale: [1.6, 0.6, 1.6] },
-            // 4 Braços em X
-            { name: "Braço Dianteiro Esquerdo em Carbono", hexColor: "#09090b", position: [-10.5, 6.2, 10.5], rotation: [0, 0.7854, 0], scale: [18, 1.0, 1.8] },
-            { name: "Braço Dianteiro Direito em Carbono", hexColor: "#09090b", position: [10.5, 6.2, 10.5], rotation: [0, -0.7854, 0], scale: [18, 1.0, 1.8] },
-            { name: "Braço Traseiro Esquerdo em Carbono", hexColor: "#09090b", position: [-10.5, 6.2, -10.5], rotation: [0, -0.7854, 0], scale: [18, 1.0, 1.8] },
-            { name: "Braço Traseiro Direito em Carbono", hexColor: "#09090b", position: [10.5, 6.2, -10.5], rotation: [0, 0.7854, 0], scale: [18, 1.0, 1.8] },
-            // Motores e Hélices
-            { name: "Base do Motor Dianteiro Esquerdo", shapeType: "cylinder", hexColor: "#334155", position: [-17.0, 6.8, 17.0], scale: [3.2, 0.6, 3.2] },
-            { name: "Rotor do Motor Dianteiro Esquerdo", shapeType: "cylinder", hexColor: "#0284c7", metalness: 0.98, position: [-17.0, 7.6, 17.0], scale: [2.8, 1.4, 2.8] },
-            { name: "Hélice Dianteira Esquerda de Carbono", hexColor: "#171717", position: [-17.0, 8.8, 17.0], scale: [15.0, 0.25, 2.2] },
-            { name: "Base do Motor Dianteiro Direito", shapeType: "cylinder", hexColor: "#334155", position: [17.0, 6.8, 17.0], scale: [3.2, 0.6, 3.2] },
-            { name: "Rotor do Motor Dianteiro Direito", shapeType: "cylinder", hexColor: "#0284c7", metalness: 0.98, position: [17.0, 7.6, 17.0], scale: [2.8, 1.4, 2.8] },
-            { name: "Hélice Dianteira Direita de Carbono", hexColor: "#171717", position: [17.0, 8.8, 17.0], scale: [15.0, 0.25, 2.2] },
-            { name: "Base do Motor Traseiro Esquerdo", shapeType: "cylinder", hexColor: "#334155", position: [-17.0, 6.8, -17.0], scale: [3.2, 0.6, 3.2] },
-            { name: "Rotor do Motor Traseiro Esquerdo", shapeType: "cylinder", hexColor: "#0284c7", metalness: 0.98, position: [-17.0, 7.6, -17.0], scale: [2.8, 1.4, 2.8] },
-            { name: "Hélice Traseira Esquerda de Carbono", hexColor: "#171717", position: [-17.0, 8.8, -17.0], scale: [15.0, 0.25, 2.2] },
-            { name: "Base do Motor Traseiro Direito", shapeType: "cylinder", hexColor: "#334155", position: [17.0, 6.8, -17.0], scale: [3.2, 0.6, 3.2] },
-            { name: "Rotor do Motor Traseiro Direito", shapeType: "cylinder", hexColor: "#0284c7", metalness: 0.98, position: [17.0, 7.6, -17.0], scale: [2.8, 1.4, 2.8] },
-            { name: "Hélice Traseira Direita de Carbono", hexColor: "#171717", position: [17.0, 8.8, -17.0], scale: [15.0, 0.25, 2.2] },
-            // Luzes de Navegação
-            { name: "LED Navegação Bombordo (Vermelho)", shapeType: "sphere", hexColor: "#ef4444", emissive: "#ef4444", emissiveIntensity: 3.0, position: [-17.0, 6.0, 17.0], scale: [0.8, 0.8, 0.8] },
-            { name: "LED Navegação Estibordo (Verde)", shapeType: "sphere", hexColor: "#22c55e", emissive: "#22c55e", emissiveIntensity: 3.0, position: [17.0, 6.0, 17.0], scale: [0.8, 0.8, 0.8] },
-            { name: "LED Strobe Traseiro Esquerdo (Branco)", hexColor: "#ffffff", emissive: "#ffffff", emissiveIntensity: 3.0, position: [-17.0, 6.0, -17.0], scale: [0.8, 0.8, 0.8] },
-            { name: "LED Strobe Traseiro Direito (Branco)", hexColor: "#ffffff", emissive: "#ffffff", emissiveIntensity: 3.0, position: [17.0, 6.0, -17.0], scale: [0.8, 0.8, 0.8] },
-          ];
-
-          const reply = `Aqui está o projeto aerodinâmico de precisão do **Drone Tático 4K (UAV Quadcopter)**! A geometria conta com trem de pouso duplo nivelado no solo, fuselagem monocoque de fibra de carbono com cúpula aerodinâmica, gimbal frontal estabilizado de 3 eixos com câmera 4K, e 4 braços simétricos em X com motores brushless e hélices de carbono.
-
-\`\`\`json
-{
-  "action": "build_3d",
-  "projectName": "DRONE TATICO 4K PRO",
-  "replace": true,
-  "parts": ${JSON.stringify(droneParts, null, 2)}
-}
-\`\`\``;
-          return res.json({ reply });
-        }
-      }
-
       const inputBlocks: any[] = [];
-      if (lastMessage?.imageBase64 && lastMessage.imageBase64.includes(",")) {
-        const [meta, base64Data] = lastMessage.imageBase64.split(",");
-        const mimeTypeMatch = meta.match(/data:(.*?);/);
-        const mimeType = mimeTypeMatch ? mimeTypeMatch[1] : "image/jpeg";
+      if (lastMessage?.imageBase64) {
+        const { mimeType, base64Data } = extractBase64Image(lastMessage.imageBase64);
         inputBlocks.push({
           type: "image",
           mime_type: mimeType,
@@ -718,40 +576,20 @@ Assistant:`;
       }
       inputBlocks.push({ type: "text", text: systemPrompt });
 
-      const interaction = await generateWithFallback(ai, {
-        input: inputBlocks,
-        generation_config: {
-          max_output_tokens: allvaCreatorMode ? 2800 : 4096,
-        },
-      });
-
-      let replyText = interaction.output_text?.trim() || "Desculpe, não consegui formular uma resposta no momento.";
-      if (allvaCreatorMode) {
-        try {
-          const match = replyText.match(/```json\s*([\s\S]*?)\s*```/);
-          if (match) {
-            const parsed = JSON.parse(match[1]);
-            if (parsed.action === "build_3d" && Array.isArray(parsed.parts)) {
-              // 1. Sanitize any toy/electronic battery names
-              parsed.parts = parsed.parts.map((p: any) => {
-                const pName = (p.name || "").toLowerCase();
-                if (pName.includes("bateria 9v") || pName.includes("9v") || pName.includes("pilha")) {
-                  return {
-                    ...p,
-                    name: "Canopy Superior / Smart LiPo Bay",
-                    hexColor: "#1e293b",
-                    metalness: 0.7,
-                    roughness: 0.3,
-                    clearcoat: 0.9,
-                    shapeType: p.shapeType === "box" ? "box" : "curved_panel"
-                  };
-                }
-                return p;
-              });
-
-              // 2. Symmetry verification: If an asymmetrical landing skid exists on -X with no match on +X, duplicate it symmetrically
-              const isDrone = (parsed.projectName || "").toLowerCase().includes("drone") || 
-                              parsed.parts.some((p: any) => (p.name || "").toLowerCase().includes("hélice") || (p.name || "").toLowerCase().includes("propeller"));
+      const postProcessCreatorText = (rawText: string) => {
+        let replyText = rawText || "Desculpe, não consegui formular uma resposta neste momento.";
+        let parsedAction: any = null;
+        if (allvaCreatorMode) {
+          try {
+            const extracted = extractActionJsonFromReply(replyText);
+            const parsed = extracted?.data;
+            if (parsed && parsed.action === "build_3d" && Array.isArray(parsed.parts)) {
+              const isDrone =
+                (parsed.projectName || "").toLowerCase().includes("drone") ||
+                parsed.parts.some((p: any) => {
+                  const n = (p.name || "").toLowerCase();
+                  return n.includes("hélice") || n.includes("propeller");
+                });
               if (isDrone) {
                 const leftSkids = parsed.parts.filter((p: any) => {
                   const n = (p.name || "").toLowerCase();
@@ -761,53 +599,129 @@ Assistant:`;
                   const n = (p.name || "").toLowerCase();
                   return (n.includes("skid") || n.includes("pouso") || n.includes("trem")) && p.position && p.position[0] > 3;
                 });
-
                 if (leftSkids.length > 0 && rightSkids.length === 0) {
                   leftSkids.forEach((ls: any) => {
                     parsed.parts.push({
                       ...ls,
                       name: ls.name.replace(/esquerdo|left/i, "Direito"),
                       position: [-ls.position[0], ls.position[1], ls.position[2]],
-                      rotation: ls.rotation ? [ls.rotation[0], -ls.rotation[1], -ls.rotation[2]] : [0, 0, 0]
+                      rotation: ls.rotation ? [ls.rotation[0], -ls.rotation[1], -ls.rotation[2]] : [0, 0, 0],
                     });
                   });
                 }
               }
 
-              // 3. Ground plane calibration: ensure bottom of skids/wheels touch ground level (Y = 0)
-              let minY = Infinity;
-              parsed.parts.forEach((p: any) => {
-                const py = p.position ? p.position[1] : 0;
-                const sy = p.scale ? p.scale[1] : 1;
-                const bottomY = py - sy / 2;
-                if (bottomY < minY) minY = bottomY;
-              });
-              if (minY !== Infinity && Math.abs(minY) > 0.05 && minY < 30) {
-                const yShift = -minY;
-                parsed.parts = parsed.parts.map((p: any) => ({
-                  ...p,
-                  position: p.position ? [p.position[0], Number((p.position[1] + yShift).toFixed(2)), p.position[2]] : [0, yShift, 0]
-                }));
-              }
+              parsed.parts = normalizeBuild3DParts(parsed.parts, parsed.replace !== false);
+              parsedAction = parsed;
 
-              replyText = replyText.replace(match[0], "```json\n" + JSON.stringify(parsed, null, 2) + "\n```");
+              const cleanBlock = "```json\n" + JSON.stringify(parsed, null, 2) + "\n```";
+              if (extracted?.fullMatch) {
+                replyText = replyText.replace(extracted.fullMatch, cleanBlock);
+              } else {
+                replyText = `${replyText}\n\n${cleanBlock}`;
+              }
+            }
+          } catch (e) {
+            console.warn("[3D post-processing error]:", e);
+          }
+        }
+        return { replyText, parsedAction };
+      };
+
+      if (wantsStream) {
+        const stream = await createStreamWithFallback(ai, {
+          input: inputBlocks,
+          generation_config: {
+            thinking_level: "minimal",
+            max_output_tokens: allvaCreatorMode ? 8192 : 4096,
+          },
+        });
+
+        res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache, no-transform");
+        res.setHeader("Connection", "keep-alive");
+        res.setHeader("X-Accel-Buffering", "no");
+        res.flushHeaders?.();
+
+        const sendSse = (event: string, payload: any) => {
+          if (res.writableEnded) return;
+          res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+        };
+
+        let fullText = "";
+        let lastDisplaySent = "";
+        let emittedPartCount = 0;
+
+        try {
+          for await (const chunk of stream) {
+            const deltaText =
+              (chunk?.event_type === "step.delta" || chunk?.event_type === "content.delta") &&
+              chunk?.delta?.type === "text" &&
+              typeof chunk?.delta?.text === "string"
+                ? chunk.delta.text
+                : typeof chunk?.text === "string"
+                  ? chunk.text
+                  : "";
+            if (!deltaText) continue;
+
+            fullText += deltaText;
+            const partial = extractStreamingPartsFromText(fullText);
+
+            if (partial.displayReply !== lastDisplaySent || partial.inJsonBlock) {
+              lastDisplaySent = partial.displayReply;
+              sendSse("delta", {
+                displayReply: partial.displayReply,
+                inJsonBlock: partial.inJsonBlock,
+                partCount: partial.parts.length,
+              });
+            }
+
+            if (allvaCreatorMode && partial.parts.length > emittedPartCount) {
+              emittedPartCount = partial.parts.length;
+              sendSse("part", {
+                parts: partial.parts,
+                emittedCount: emittedPartCount,
+                projectName: partial.projectName,
+                replace: partial.replace,
+              });
             }
           }
-        } catch (e) {
-          console.warn("[3D post-processing error]:", e);
+
+          const { replyText, parsedAction } = postProcessCreatorText(fullText);
+
+          sendSse("done", {
+            reply: replyText,
+            actionData: parsedAction,
+          });
+          res.end();
+          return;
+        } catch (streamErr: any) {
+          const { status, errorMsg } = formatGeminiErrorMessage(
+            streamErr,
+            "Erro durante o streaming com a Allva AI."
+          );
+          if (status >= 500) {
+            console.warn(`[ai-chat stream] HTTP ${status}: ${errorMsg}`);
+          }
+          sendSse("error", { error: errorMsg, status });
+          res.end();
+          return;
         }
       }
 
+      const interaction = await generateWithFallback(ai, {
+        input: inputBlocks,
+        generation_config: {
+          thinking_level: "minimal",
+          max_output_tokens: allvaCreatorMode ? 8192 : 4096,
+        },
+      });
+
+      const rawReply = extractInteractionText(interaction) || "Desculpe, não consegui formular uma resposta no momento.";
+      const { replyText } = postProcessCreatorText(rawReply);
       res.json({ reply: replyText });
     } catch (err: any) {
-      console.error("[ai-chat error]:", err);
-      let errorMsg = err.message || "Erro de comunicação com o servidor Allva AI.";
-      if (err.status === 429 || errorMsg.includes("429") || errorMsg.includes("RESOURCE_EXHAUSTED")) {
-        errorMsg = "A IA está com alta demanda neste momento. Por favor, tente novamente em alguns segundos.";
-      } else if (err.status === 503 || errorMsg.includes("503")) {
-        errorMsg = "O serviço de IA está temporariamente ocupado. Por favor, tente de novo.";
-      }
-      res.status(500).json({ error: errorMsg });
+      return handleGeminiRouteError(res, "ai-chat", err, "Erro de comunicação com o servidor Allva AI.");
     }
   });
 
@@ -847,8 +761,7 @@ Return ONLY a JSON object with width, height, depth, color, material, and descri
       const data = JSON.parse(interaction.output_text?.trim() || "{}");
       res.json({ ...data, imageUrl: null });
     } catch (err: any) {
-      console.error("[generate-enclosure error]:", err);
-      res.status(err.status || 500).json({ error: err.message || "Failed to generate enclosure" });
+      handleGeminiRouteError(res, "generate-enclosure", err, "Falha ao gerar gabinete 3D.");
     }
   });
 
@@ -867,8 +780,7 @@ ${JSON.stringify(circuit, null, 2)}`,
 
       res.json({ review: interaction.output_text?.trim() || "" });
     } catch (err: any) {
-      console.error("[circuit-review error]:", err);
-      res.status(err.status || 500).json({ error: err.message || "Failed to review circuit" });
+      handleGeminiRouteError(res, "circuit-review", err, "Falha ao revisar o circuito.");
     }
   });
 
@@ -882,15 +794,7 @@ ${JSON.stringify(circuit, null, 2)}`,
 
     try {
       const ai = getGeminiClient();
-
-      let mimeType = "image/jpeg";
-      let base64Data = imageBase64;
-      if (imageBase64.includes(",")) {
-        const [meta, rawData] = imageBase64.split(",");
-        const match = meta.match(/data:(.*?);/);
-        if (match) mimeType = match[1];
-        base64Data = rawData;
-      }
+      const { mimeType, base64Data } = extractBase64Image(imageBase64);
 
       const visionPrompt = `Você é um engenheiro sênior de hardware e eletrônica especialista em visão computacional e engenharia reversa de circuitos eletrônicos.
 Analise detalhadamente a foto deste circuito eletrônico (pode ser um protoboard, uma placa de circuito impresso real / PCB, um rascunho de esquemático em papel, ou um protótipo com componentes reais).
@@ -1049,14 +953,18 @@ Retorne estritamente um objeto JSON com o formato solicitado.`;
             required: ["projectName", "description", "detectedComponents", "elements", "pcbElements"],
           },
         },
+        generation_config: {
+          thinking_level: "low",
+        },
       });
 
-      const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
+      const rawOutput = extractInteractionText(interaction);
+      const parsed = parseJsonResponseText(rawOutput);
 
       // Apply rigorous auto-alignment & pin-accurate wire/trace routing
       const aligned = alignAndRouteConvertedCircuit(
-        parsed.elements || [],
-        parsed.pcbElements || [],
+        Array.isArray(parsed.elements) ? parsed.elements : [],
+        Array.isArray(parsed.pcbElements) ? parsed.pcbElements : [],
         {
           boardShape: boardShape || "rect",
           pinConnections: Array.isArray(parsed.pinConnections) ? parsed.pinConnections : [],
@@ -1067,16 +975,22 @@ Retorne estritamente um objeto JSON com o formato solicitado.`;
 
       res.json(parsed);
     } catch (err: any) {
-      console.error("[photo-to-circuit error]:", err);
-      const status = typeof err?.status === "number" && err.status >= 400 && err.status < 600 ? err.status : 500;
-      let errorMsg = err?.message || "Não foi possível analisar a foto do circuito com a Allva AI.";
-      if (status === 429 || errorMsg.includes("429") || errorMsg.includes("RESOURCE_EXHAUSTED")) {
-        errorMsg = "Limite temporário de requisições da Allva AI atingido. Aguarde alguns segundos e tente novamente.";
-      } else if (status === 503 || errorMsg.includes("503") || errorMsg.includes("high demand")) {
-        errorMsg = "Serviço Allva AI Vision temporariamente congestionado. Tente novamente em instantes.";
-      }
-      res.status(status).json({ error: errorMsg });
+      handleGeminiRouteError(res, "photo-to-circuit", err, "Não foi possível analisar a foto do circuito com a Allva AI.");
     }
+  });
+
+  // Ensure JSON error responses for Express body parser / payload size errors instead of HTML pages
+  app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!err) return next();
+    if (req.path.startsWith("/api/")) {
+      const status = err.status === 413 || err.type === "entity.too.large" ? 413 : err.status || 400;
+      const message =
+        status === 413
+          ? "A imagem enviada é muito grande. Reduza o tamanho ou tente outra foto."
+          : err.message || "Requisição inválida para a API.";
+      return res.status(status).json({ error: message });
+    }
+    next(err);
   });
 
   // Vite middleware for development

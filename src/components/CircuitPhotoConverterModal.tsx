@@ -20,6 +20,7 @@ import { useEditor } from "../store";
 import { saveProject } from "../services/projects";
 import { auth } from "../firebase";
 import { alignAndRouteConvertedCircuit } from "../lib/circuitAutoAlign";
+import { normalizeCircuitImage, parseApiErrorResponse } from "../lib/imageNormalize";
 
 interface CircuitPhotoConverterModalProps {
   isOpen: boolean;
@@ -114,19 +115,20 @@ export function CircuitPhotoConverterModal({
 
   if (!isOpen) return null;
 
-  const handleFileSelect = (file: File) => {
-    if (!file.type.startsWith("image/")) {
+  const handleFileSelect = async (file: File) => {
+    if (!file.type.startsWith("image/") && !/\.(jpg|jpeg|png|webp|gif|bmp|heic|heif)$/i.test(file.name)) {
       setErrorMessage("Por favor, selecione um arquivo de imagem válido (JPG, PNG, WEBP).");
       return;
     }
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      setImageSrc(e.target?.result as string);
+    try {
+      const normalized = await normalizeCircuitImage(file);
+      setImageSrc(normalized);
       setSelectedSampleId(null);
       setResult(null);
       setErrorMessage(null);
-    };
-    reader.readAsDataURL(file);
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Não foi possível carregar esta imagem. Tente usar JPG ou PNG.");
+    }
   };
 
   const handleSelectSample = (sample: (typeof SAMPLE_CIRCUITS)[0]) => {
@@ -145,26 +147,36 @@ export function CircuitPhotoConverterModal({
 
     setIsLoading(true);
     setErrorMessage(null);
-    setLoadingStep("Iniciando análise com Allva AI Vision...");
+    setLoadingStep("Preparando imagem para análise...");
 
     const t1 = setTimeout(() => setLoadingStep("Detectando componentes e pinagens..."), 1200);
-    const t2 = setTimeout(() => setLoadingStep("Mapeando ligações e nós do esquemático..."), 2600);
-    const t3 = setTimeout(() => setLoadingStep("Calculando pegadas e trilhas da placa PCB em 2D e 3D..."), 4000);
+    const t2 = setTimeout(() => setLoadingStep("Mapeando ligações e nós do esquemático..."), 2800);
+    const t3 = setTimeout(() => setLoadingStep("Calculando pegadas e trilhas da placa PCB em 2D e 3D..."), 4500);
+
+    const controller = new AbortController();
+    const requestTimeout = setTimeout(() => controller.abort(), 90000);
 
     try {
+      const normalizedImage = await normalizeCircuitImage(imageSrc);
+      setLoadingStep("Iniciando análise com Allva AI Vision...");
+
       const response = await fetch("/api/photo-to-circuit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
-          imageBase64: imageSrc,
+          imageBase64: normalizedImage,
           description,
           boardShape,
         }),
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || "Falha na análise da imagem do circuito.");
+        const msg = await parseApiErrorResponse(
+          response,
+          "Falha na análise da imagem do circuito."
+        );
+        throw new Error(msg);
       }
 
       const data = await response.json();
@@ -180,13 +192,16 @@ export function CircuitPhotoConverterModal({
       console.error("[Circuit Conversion Error]:", err);
       if (selectedSampleId) {
         synthesizeFallbackCircuit();
+      } else if (err?.name === "AbortError") {
+        setErrorMessage("A análise da foto demorou mais que o esperado. Tente uma imagem mais nítida ou com boa iluminação.");
       } else {
-        setErrorMessage(err.message || "Não foi possível analisar esta foto do circuito. Tente outra imagem mais nítida.");
+        setErrorMessage(err?.message || "Não foi possível analisar esta foto do circuito. Tente outra imagem mais nítida.");
       }
     } finally {
       clearTimeout(t1);
       clearTimeout(t2);
       clearTimeout(t3);
+      clearTimeout(requestTimeout);
       setIsLoading(false);
     }
   };
@@ -479,7 +494,8 @@ export function CircuitPhotoConverterModal({
                   className="hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (file) handleFileSelect(file);
+                    if (file) void handleFileSelect(file);
+                    e.target.value = "";
                   }}
                 />
 

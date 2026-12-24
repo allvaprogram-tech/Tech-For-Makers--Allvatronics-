@@ -49,11 +49,14 @@ const wrapLocalDate = (raw: any) => ({
   },
 });
 
-const readLocalProjects = (): ProjectData[] => {
+const readLocalProjects = (ownerId?: string): ProjectData[] => {
   try {
     const lsData = localStorage.getItem("allvatronics_projects");
     const projects = lsData && lsData !== "undefined" ? JSON.parse(lsData) : [];
-    return projects.map((p: any) => ({
+    const filtered = ownerId
+      ? projects.filter((p: any) => p.ownerId === ownerId)
+      : projects;
+    return filtered.map((p: any) => ({
       ...p,
       updateAt: wrapLocalDate(p.updateAt || p.updatedAt),
     }));
@@ -195,7 +198,7 @@ export const saveProject = async (
 
 export const getProjects = async (ownerId: string) => {
   if (!isGoogleCloudReady() || !ownerId || ownerId === "guest_user") {
-    return readLocalProjects();
+    return readLocalProjects(ownerId || "guest_user");
   }
 
   const uid = auth.currentUser.uid;
@@ -211,10 +214,25 @@ export const getProjects = async (ownerId: string) => {
       const tb = b.updateAt?.toDate ? b.updateAt.toDate().getTime() : 0;
       return tb - ta;
     });
+
+    // Synchronize local cache for this user so deleted/stale remote IDs are pruned
+    try {
+      const lsData = localStorage.getItem("allvatronics_projects");
+      const allCached = lsData && lsData !== "undefined" ? JSON.parse(lsData) : [];
+      const otherOwners = Array.isArray(allCached)
+        ? allCached.filter((x: any) => x && x.ownerId !== uid)
+        : [];
+      const syncedForUser = projects.map((p) => ({
+        ...p,
+        updateAt: p.updateAt?.toDate ? p.updateAt.toDate().toISOString() : new Date().toISOString(),
+      }));
+      localStorage.setItem("allvatronics_projects", JSON.stringify([...otherOwners, ...syncedForUser]));
+    } catch {}
+
     return projects;
   } catch (error) {
     console.warn("Firestore getProjects error, checking local storage fallback:", error);
-    const localProjects = readLocalProjects();
+    const localProjects = readLocalProjects(uid);
     if (localProjects.length > 0) return localProjects;
     handleFirestoreError(error, OperationType.LIST, "projects");
     return [];
@@ -230,12 +248,18 @@ export const deleteProject = async (projectId: string) => {
     localStorage.setItem("allvatronics_projects", JSON.stringify(projects));
   } catch {}
 
-  if (!isGoogleCloudReady()) {
+  if (!isGoogleCloudReady() || !projectId || !/^[a-zA-Z0-9_\-]+$/.test(projectId) || projectId.length > 128) {
     return;
   }
 
   try {
-    await deleteDoc(doc(db, "projects", projectId));
+    const docRef = doc(db, "projects", projectId);
+    const snap = await getDoc(docRef);
+    // If document does not exist in Firestore (stale cache / already deleted) or belongs to another account, skip remote delete cleanly
+    if (!snap.exists() || snap.data()?.ownerId !== auth.currentUser?.uid) {
+      return;
+    }
+    await deleteDoc(docRef);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `projects/${projectId}`);
     throw error;
